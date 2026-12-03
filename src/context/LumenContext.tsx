@@ -1,0 +1,619 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  ALL_CATALOG_VIDEOS,
+  CREATORS,
+  DEFAULT_USER_PROFILE,
+  INITIAL_CONTINUE_WATCHING,
+  INITIAL_HISTORY,
+  INITIAL_LIKED_VIDEOS,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_PLAYLISTS,
+  INITIAL_SAVED_VIDEOS,
+  INITIAL_STUDIO_VIDEOS,
+  INITIAL_WATCH_COMMENTS,
+  REELS_DATA,
+  WATCH_DEFAULT_VIDEO,
+} from '../data/lumenData';
+import {
+  AppSettings,
+  ContinueWatchingItem,
+  HistoryItem,
+  NotificationItem,
+  PlaylistItem,
+  ReelItem,
+  ScreenId,
+  StudioVideoItem,
+  StudioVisibility,
+  UserProfile,
+  VideoItem,
+  WatchComment,
+} from '../types/lumen';
+
+interface LumenContextValue {
+  screen: ScreenId;
+  activeVideoId: string;
+  activeChannelId: string;
+  searchQuery: string;
+  setSearchQuery: (q: string) => void;
+  navigate: (screen: ScreenId, opts?: { videoId?: string; channelId?: string; query?: string }) => void;
+
+  // Theme & Settings
+  settings: AppSettings;
+  toggleTheme: () => void;
+  setTheme: (theme: 'dark' | 'light') => void;
+  updateSettings: (updater: (prev: AppSettings) => AppSettings) => void;
+
+  // User profile & Auth
+  user: UserProfile;
+  updateUser: (patch: Partial<UserProfile>) => void;
+  signIn: (email: string, name?: string) => void;
+  signOut: () => void;
+
+  // Catalog & Watch
+  videos: VideoItem[];
+  currentVideo: VideoItem;
+  watchComments: Record<string, WatchComment[]>;
+  addWatchComment: (videoId: string, text: string) => void;
+  toggleCommentLike: (videoId: string, commentId: string) => void;
+
+  // Library state
+  savedIds: string[];
+  likedIds: string[];
+  dislikedIds: string[];
+  toggleSaveVideo: (videoId: string) => void;
+  toggleLikeVideo: (videoId: string) => void;
+  toggleDislikeVideo: (videoId: string) => void;
+  continueWatching: ContinueWatchingItem[];
+  removeContinueWatching: (id: string) => void;
+  history: HistoryItem[];
+  removeHistoryItem: (id: string) => void;
+  playlists: PlaylistItem[];
+  createPlaylist: (title: string, visibility: 'Private' | 'Public') => void;
+  deletePlaylist: (id: string) => void;
+  toggleVideoInPlaylist: (playlistId: string, videoId: string) => void;
+
+  // Creators & Subscriptions
+  followedCreators: string[];
+  toggleFollowCreator: (creatorIdOrHandle: string) => void;
+  isFollowingCreator: (creatorIdOrHandle: string) => boolean;
+
+  // Reels
+  reels: ReelItem[];
+  likedReels: string[];
+  savedReels: string[];
+  toggleLikeReel: (reelId: string) => void;
+  toggleSaveReel: (reelId: string) => void;
+  addReelComment: (reelId: string, text: string) => void;
+
+  // Creator Studio
+  studioVideos: StudioVideoItem[];
+  studioTagline: string;
+  setStudioTagline: (tagline: string) => void;
+  uploadStudioVideo: (payload: { title: string; visibility: StudioVisibility; duration: string }) => void;
+  updateStudioVideo: (id: string, patch: Partial<StudioVideoItem>) => void;
+  deleteStudioVideo: (id: string) => void;
+  uploadModalOpen: boolean;
+  setUploadModalOpen: (open: boolean) => void;
+
+  // Notifications
+  notifications: NotificationItem[];
+  markAllNotificationsRead: () => void;
+  markNotificationRead: (id: string) => void;
+}
+
+const LumenContext = createContext<LumenContextValue | null>(null);
+
+const STORAGE_KEY = 'lumen_app_state_v1';
+
+const VALID_SCREENS: ScreenId[] = [
+  'discover',
+  'explore',
+  'reels',
+  'library',
+  'watch',
+  'channel',
+  'creator-studio',
+  'search',
+  'settings',
+  'signin',
+  'signup',
+  'forgot-password',
+];
+
+function parseHash(): { screen: ScreenId; param?: string } {
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  if (!raw) return { screen: 'discover' };
+  const [seg, param] = raw.split('/');
+  if (VALID_SCREENS.includes(seg as ScreenId)) {
+    return { screen: seg as ScreenId, param };
+  }
+  return { screen: 'discover' };
+}
+
+export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialHash = parseHash();
+
+  const [screen, setScreen] = useState<ScreenId>(initialHash.screen);
+  const [activeVideoId, setActiveVideoId] = useState<string>(
+    initialHash.screen === 'watch' && initialHash.param ? initialHash.param : WATCH_DEFAULT_VIDEO.id
+  );
+  const [activeChannelId, setActiveChannelId] = useState<string>(
+    initialHash.screen === 'channel' && initialHash.param ? initialHash.param : CREATORS[0].id
+  );
+  const [searchQuery, setSearchQuery] = useState<string>('cinematography lighting');
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.settings) return parsed.settings;
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      theme: 'dark',
+      notifications: {
+        newPremieres: true,
+        weeklyDigest: true,
+        commentsCritiques: false,
+      },
+      privacy: {
+        publicWatchlist: true,
+        pauseWatchHistory: false,
+      },
+      playback: {
+        autoplayNext: true,
+        defaultQuality: '4k',
+        alwaysShowCaptions: true,
+      },
+    };
+  });
+
+  const [user, setUser] = useState<UserProfile>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.user) return parsed.user;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_USER_PROFILE;
+  });
+
+  const [videos, setVideos] = useState<VideoItem[]>(ALL_CATALOG_VIDEOS);
+  const [savedIds, setSavedIds] = useState<string[]>(() =>
+    INITIAL_SAVED_VIDEOS.map((v) => v.id)
+  );
+  const [likedIds, setLikedIds] = useState<string[]>(() =>
+    INITIAL_LIKED_VIDEOS.map((v) => v.id)
+  );
+  const [dislikedIds, setDislikedIds] = useState<string[]>([]);
+  const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(
+    INITIAL_CONTINUE_WATCHING
+  );
+  const [history, setHistory] = useState<HistoryItem[]>(INITIAL_HISTORY);
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>(INITIAL_PLAYLISTS);
+  const [followedCreators, setFollowedCreators] = useState<string[]>(
+    CREATORS.filter((c) => c.defaultFollowing).map((c) => c.id)
+  );
+  const [reels, setReels] = useState<ReelItem[]>(REELS_DATA);
+  const [likedReels, setLikedReels] = useState<string[]>([]);
+  const [savedReels, setSavedReels] = useState<string[]>([]);
+  const [studioVideos, setStudioVideos] = useState<StudioVideoItem[]>(INITIAL_STUDIO_VIDEOS);
+  const [studioTagline, setStudioTagline] = useState(
+    'Independent cinema, color science & visual essays.'
+  );
+  const [watchComments, setWatchComments] = useState<Record<string, WatchComment[]>>({
+    [WATCH_DEFAULT_VIDEO.id]: INITIAL_WATCH_COMMENTS,
+  });
+  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+
+  // Sync dark class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [settings.theme]);
+
+  // Persist core user/settings
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, user }));
+    } catch {
+      // ignore
+    }
+  }, [settings, user]);
+
+  // Listen to browser hashchange
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHash();
+      setScreen(parsed.screen);
+      if (parsed.screen === 'watch' && parsed.param) {
+        setActiveVideoId(parsed.param);
+      } else if (parsed.screen === 'channel' && parsed.param) {
+        setActiveChannelId(parsed.param);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const navigate = useCallback(
+    (
+      nextScreen: ScreenId,
+      opts?: { videoId?: string; channelId?: string; query?: string }
+    ) => {
+      let hash = `#/${nextScreen}`;
+      if (nextScreen === 'watch') {
+        const vId = opts?.videoId || activeVideoId;
+        setActiveVideoId(vId);
+        hash = `#/watch/${vId}`;
+
+        // Add to watch history if not paused
+        if (!settings.privacy.pauseWatchHistory) {
+          const found = videos.find((v) => v.id === vId);
+          if (found) {
+            setHistory((prev) => {
+              const filtered = prev.filter((item) => item.videoId !== vId);
+              return [
+                {
+                  id: `hist-${Date.now()}`,
+                  videoId: found.id,
+                  title: found.title,
+                  creator: found.creator,
+                  category: found.categoryLabel,
+                  watchedAt: 'Just now',
+                  group: 'Today',
+                  thumbnail: found.thumbnail,
+                  progressPct: 12,
+                },
+                ...filtered,
+              ];
+            });
+          }
+        }
+      } else if (nextScreen === 'channel') {
+        const cId = opts?.channelId || activeChannelId;
+        setActiveChannelId(cId);
+        hash = `#/channel/${cId}`;
+      } else if (nextScreen === 'search' && opts?.query !== undefined) {
+        setSearchQuery(opts.query);
+      }
+
+      setScreen(nextScreen);
+      if (window.location.hash !== hash) {
+        window.location.hash = hash;
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [activeChannelId, activeVideoId, settings.privacy.pauseWatchHistory, videos]
+  );
+
+  const toggleTheme = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      theme: prev.theme === 'dark' ? 'light' : 'dark',
+    }));
+  }, []);
+
+  const setTheme = useCallback((theme: 'dark' | 'light') => {
+    setSettings((prev) => ({ ...prev, theme }));
+  }, []);
+
+  const updateSettings = useCallback((updater: (prev: AppSettings) => AppSettings) => {
+    setSettings((prev) => updater(prev));
+  }, []);
+
+  const updateUser = useCallback((patch: Partial<UserProfile>) => {
+    setUser((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const signIn = useCallback(
+    (email: string, name?: string) => {
+      setUser((prev) => ({
+        ...prev,
+        email: email || prev.email,
+        displayName: name || prev.displayName,
+        signedIn: true,
+      }));
+      navigate('discover');
+    },
+    [navigate]
+  );
+
+  const signOut = useCallback(() => {
+    setUser((prev) => ({ ...prev, signedIn: false }));
+    navigate('signin');
+  }, [navigate]);
+
+  const currentVideo =
+    videos.find((v) => v.id === activeVideoId) || WATCH_DEFAULT_VIDEO;
+
+  const toggleSaveVideo = useCallback((videoId: string) => {
+    setSavedIds((prev) =>
+      prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [videoId, ...prev]
+    );
+  }, []);
+
+  const toggleLikeVideo = useCallback((videoId: string) => {
+    setLikedIds((prev) =>
+      prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [videoId, ...prev]
+    );
+    setDislikedIds((prev) => prev.filter((id) => id !== videoId));
+  }, []);
+
+  const toggleDislikeVideo = useCallback((videoId: string) => {
+    setDislikedIds((prev) =>
+      prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [...prev, videoId]
+    );
+    setLikedIds((prev) => prev.filter((id) => id !== videoId));
+  }, []);
+
+  const removeContinueWatching = useCallback((id: string) => {
+    setContinueWatching((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const removeHistoryItem = useCallback((id: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const createPlaylist = useCallback((title: string, visibility: 'Private' | 'Public') => {
+    const newPl: PlaylistItem = {
+      id: `pl-${Date.now()}`,
+      title: title.trim() || 'Untitled Collection',
+      visibility,
+      filmCount: 0,
+      totalDuration: '0m',
+      covers: [],
+      videoIds: [],
+    };
+    setPlaylists((prev) => [newPl, ...prev]);
+  }, []);
+
+  const deletePlaylist = useCallback((id: string) => {
+    setPlaylists((prev) => prev.filter((pl) => pl.id !== id));
+  }, []);
+
+  const toggleVideoInPlaylist = useCallback((playlistId: string, videoId: string) => {
+    setPlaylists((prev) =>
+      prev.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        const exists = pl.videoIds.includes(videoId);
+        const nextIds = exists
+          ? pl.videoIds.filter((id) => id !== videoId)
+          : [...pl.videoIds, videoId];
+        return {
+          ...pl,
+          videoIds: nextIds,
+          filmCount: exists ? Math.max(0, pl.filmCount - 1) : pl.filmCount + 1,
+        };
+      })
+    );
+  }, []);
+
+  const toggleFollowCreator = useCallback((creatorIdOrHandle: string) => {
+    setFollowedCreators((prev) =>
+      prev.includes(creatorIdOrHandle)
+        ? prev.filter((id) => id !== creatorIdOrHandle)
+        : [...prev, creatorIdOrHandle]
+    );
+  }, []);
+
+  const isFollowingCreator = useCallback(
+    (creatorIdOrHandle: string) => followedCreators.includes(creatorIdOrHandle),
+    [followedCreators]
+  );
+
+  const toggleLikeReel = useCallback((reelId: string) => {
+    setLikedReels((prev) =>
+      prev.includes(reelId) ? prev.filter((id) => id !== reelId) : [...prev, reelId]
+    );
+  }, []);
+
+  const toggleSaveReel = useCallback((reelId: string) => {
+    setSavedReels((prev) =>
+      prev.includes(reelId) ? prev.filter((id) => id !== reelId) : [...prev, reelId]
+    );
+  }, []);
+
+  const addReelComment = useCallback(
+    (reelId: string, text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === reelId
+            ? {
+                ...r,
+                commentsCount: r.commentsCount + 1,
+                comments: [
+                  {
+                    id: `rc-${Date.now()}`,
+                    author: user.displayName,
+                    avatar: user.avatar,
+                    time: 'Just now',
+                    text: clean,
+                  },
+                  ...r.comments,
+                ],
+              }
+            : r
+        )
+      );
+    },
+    [user.avatar, user.displayName]
+  );
+
+  const addWatchComment = useCallback(
+    (videoId: string, text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      const newComment: WatchComment = {
+        id: `wc-${Date.now()}`,
+        author: user.displayName || 'You',
+        initial: (user.displayName || 'Y')[0].toUpperCase(),
+        time: 'Just now',
+        text: clean,
+        likes: 0,
+        liked: false,
+      };
+      setWatchComments((prev) => ({
+        ...prev,
+        [videoId]: [newComment, ...(prev[videoId] || [])],
+      }));
+    },
+    [user.displayName]
+  );
+
+  const toggleCommentLike = useCallback((videoId: string, commentId: string) => {
+    setWatchComments((prev) => {
+      const list = prev[videoId] || [];
+      return {
+        ...prev,
+        [videoId]: list.map((c) =>
+          c.id === commentId
+            ? { ...c, liked: !c.liked, likes: c.liked ? c.likes - 1 : c.likes + 1 }
+            : c
+        ),
+      };
+    });
+  }, []);
+
+  const uploadStudioVideo = useCallback(
+    (payload: { title: string; visibility: StudioVisibility; duration: string }) => {
+      const newVideoId = `custom-${Date.now()}`;
+      const newItem: StudioVideoItem = {
+        id: `sv-${Date.now()}`,
+        videoId: newVideoId,
+        title: payload.title.trim(),
+        thumbnail: WATCH_DEFAULT_VIDEO.thumbnail,
+        duration: payload.duration.trim() || '10:00',
+        publishedLabel: 'Just now',
+        visibility: payload.visibility,
+        views: '0',
+        comments: '0',
+      };
+      setStudioVideos((prev) => [newItem, ...prev]);
+
+      if (payload.visibility === 'Public') {
+        const publicVideo: VideoItem = {
+          id: newVideoId,
+          title: newItem.title,
+          creator: user.displayName,
+          creatorHandle: user.handle,
+          creatorAvatar: user.avatar,
+          creatorVerified: true,
+          thumbnail: WATCH_DEFAULT_VIDEO.thumbnail,
+          duration: newItem.duration,
+          durationSeconds: 600,
+          views: '0 views',
+          viewsNum: 0,
+          publishedAt: 'Just now',
+          category: 'filmmaking',
+          categoryLabel: 'Filmmaking',
+          badge: 'New Release',
+          description: `${newItem.title} — Published from Creator Studio.`,
+          likesCount: 0,
+          chapters: [{ time: '00:00', label: 'Introduction', pct: 0 }],
+        };
+        setVideos((prev) => [publicVideo, ...prev]);
+      }
+    },
+    [user.avatar, user.displayName, user.handle]
+  );
+
+  const updateStudioVideo = useCallback((id: string, patch: Partial<StudioVideoItem>) => {
+    setStudioVideos((prev) => prev.map((v) => (v.id === id ? { ...v, ...patch } : v)));
+  }, []);
+
+  const deleteStudioVideo = useCallback((id: string) => {
+    setStudioVideos((prev) => prev.filter((v) => v.id !== id));
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+  }, []);
+
+  const markNotificationRead = useCallback((id: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, unread: false } : n))
+    );
+  }, []);
+
+  return (
+    <LumenContext.Provider
+      value={{
+        screen,
+        activeVideoId,
+        activeChannelId,
+        searchQuery,
+        setSearchQuery,
+        navigate,
+        settings,
+        toggleTheme,
+        setTheme,
+        updateSettings,
+        user,
+        updateUser,
+        signIn,
+        signOut,
+        videos,
+        currentVideo,
+        watchComments,
+        addWatchComment,
+        toggleCommentLike,
+        savedIds,
+        likedIds,
+        dislikedIds,
+        toggleSaveVideo,
+        toggleLikeVideo,
+        toggleDislikeVideo,
+        continueWatching,
+        removeContinueWatching,
+        history,
+        removeHistoryItem,
+        playlists,
+        createPlaylist,
+        deletePlaylist,
+        toggleVideoInPlaylist,
+        followedCreators,
+        toggleFollowCreator,
+        isFollowingCreator,
+        reels,
+        likedReels,
+        savedReels,
+        toggleLikeReel,
+        toggleSaveReel,
+        addReelComment,
+        studioVideos,
+        studioTagline,
+        setStudioTagline,
+        uploadStudioVideo,
+        updateStudioVideo,
+        deleteStudioVideo,
+        uploadModalOpen,
+        setUploadModalOpen,
+        notifications,
+        markAllNotificationsRead,
+        markNotificationRead,
+      }}
+    >
+      {children}
+    </LumenContext.Provider>
+  );
+};
+
+export function useLumen() {
+  const ctx = useContext(LumenContext);
+  if (!ctx) throw new Error('useLumen must be used within LumenProvider');
+  return ctx;
+}
