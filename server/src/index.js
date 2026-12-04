@@ -206,6 +206,15 @@ app.post('/api/videos/:videoId/comments', authRequired, asyncRoute(async (req, r
   const comment = await Comment.create({ video: video._id, author: req.userId, text });
   await comment.populate('author', 'displayName handle avatar'); res.status(201).json({ comment });
 }));
+app.post('/api/comments/:commentId/like', authRequired, asyncRoute(async (req, res) => {
+  const comment = await Comment.findById(req.params.commentId);
+  if (!comment) throw new HttpError(404, 'Comment not found.');
+  const liked = comment.likes.some((id) => id.toString() === req.userId);
+  if (liked) comment.likes.pull(req.userId); else comment.likes.addToSet(req.userId);
+  await comment.save();
+  res.json({ liked: !liked, likesCount: comment.likes.length });
+}));
+
 app.delete('/api/comments/:commentId', authRequired, asyncRoute(async (req, res) => {
   const comment = await Comment.findById(req.params.commentId);
   if (!comment) throw new HttpError(404, 'Comment not found.');
