@@ -34,6 +34,14 @@ export const videoApi = {
   subscribe: (id: string) => apiRequest<any>('/channels/' + encodeURIComponent(id) + '/subscribe', { method: 'POST' }),
   likeComment: (id: string) => apiRequest<any>('/comments/' + encodeURIComponent(id) + '/like', { method: 'POST' })
 };
+export const studioApi = {
+  list: () => apiRequest<any>('/studio/videos'),
+  summary: () => apiRequest<any>('/studio/summary'),
+  updateVideo: (id: string, patch: { title?: string; visibility?: string }) =>
+    apiRequest<any>('/videos/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteVideo: (id: string) =>
+    apiRequest<any>('/videos/' + encodeURIComponent(id), { method: 'DELETE' })
+};
 export const playlistApi = {
   list: () => apiRequest<any>('/playlists'),
   create: (title: string, visibility: 'Private' | 'Public') => apiRequest<any>('/playlists', { method: 'POST', body: JSON.stringify({ title, visibility }) }),
