@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { authApi, getAccessToken, setAccessToken, videoApi } from '../services/api';
+import { authApi, getAccessToken, setAccessToken, videoApi, playlistApi } from '../services/api';
 import {
   ALL_CATALOG_VIDEOS,
   CREATORS,
@@ -430,38 +430,52 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const createPlaylist = useCallback((title: string, visibility: 'Private' | 'Public') => {
+    if (getAccessToken()) {
+      playlistApi.create(title.trim(), visibility).then(({ playlist }) => {
+        setPlaylists((prev) => [{
+          id: String(playlist._id), title: playlist.title, visibility: playlist.visibility,
+          filmCount: playlist.videos?.length || 0, totalDuration: '0m', covers: [],
+          videoIds: (playlist.videos || []).map((video: any) => String(video._id || video))
+        }, ...prev]);
+      }).catch((error) => console.error('Unable to create playlist:', error));
+      return;
+    }
     const newPl: PlaylistItem = {
-      id: `pl-${Date.now()}`,
-      title: title.trim() || 'Untitled Collection',
-      visibility,
-      filmCount: 0,
-      totalDuration: '0m',
-      covers: [],
-      videoIds: [],
+      id: `pl-${Date.now()}`, title: title.trim() || 'Untitled Collection', visibility,
+      filmCount: 0, totalDuration: '0m', covers: [], videoIds: [],
     };
     setPlaylists((prev) => [newPl, ...prev]);
   }, []);
 
   const deletePlaylist = useCallback((id: string) => {
+    if (isDatabaseId(id)) {
+      playlistApi.remove(id).then(() => setPlaylists((prev) => prev.filter((pl) => pl.id !== id)))
+        .catch((error) => console.error('Unable to delete playlist:', error));
+      return;
+    }
     setPlaylists((prev) => prev.filter((pl) => pl.id !== id));
   }, []);
 
   const toggleVideoInPlaylist = useCallback((playlistId: string, videoId: string) => {
-    setPlaylists((prev) =>
-      prev.map((pl) => {
-        if (pl.id !== playlistId) return pl;
-        const exists = pl.videoIds.includes(videoId);
-        const nextIds = exists
-          ? pl.videoIds.filter((id) => id !== videoId)
-          : [...pl.videoIds, videoId];
-        return {
-          ...pl,
-          videoIds: nextIds,
-          filmCount: exists ? Math.max(0, pl.filmCount - 1) : pl.filmCount + 1,
-        };
-      })
-    );
-  }, []);
+    if (isDatabaseId(playlistId) && isDatabaseId(videoId)) {
+      const playlist = playlists.find((item) => item.id === playlistId);
+      if (!playlist) return;
+      const exists = playlist.videoIds.includes(videoId);
+      const action = exists ? playlistApi.removeVideo(playlistId, videoId) : playlistApi.addVideo(playlistId, videoId);
+      action.then(() => setPlaylists((prev) => prev.map((item) => {
+        if (item.id !== playlistId) return item;
+        const next = exists ? item.videoIds.filter((id) => id !== videoId) : [...item.videoIds, videoId];
+        return { ...item, videoIds: next, filmCount: next.length };
+      }))).catch((error) => console.error('Unable to update playlist:', error));
+      return;
+    }
+    setPlaylists((prev) => prev.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      const exists = pl.videoIds.includes(videoId);
+      const nextIds = exists ? pl.videoIds.filter((id) => id !== videoId) : [...pl.videoIds, videoId];
+      return { ...pl, videoIds: nextIds, filmCount: nextIds.length };
+    }));
+  }, [playlists]);
 
   const toggleFollowCreator = useCallback((creatorIdOrHandle: string) => {
     if (isDatabaseId(creatorIdOrHandle)) {
@@ -559,16 +573,22 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const toggleCommentLike = useCallback((videoId: string, commentId: string) => {
+    if (isDatabaseId(commentId)) {
+      videoApi.likeComment(commentId).then(({ liked, likesCount }) => {
+        setWatchComments((prev) => ({
+          ...prev,
+          [videoId]: (prev[videoId] || []).map((item) =>
+            item.id === commentId ? { ...item, liked, likes: likesCount } : item
+          )
+        }));
+      }).catch((error) => console.error('Unable to update comment reaction:', error));
+      return;
+    }
     setWatchComments((prev) => {
       const list = prev[videoId] || [];
-      return {
-        ...prev,
-        [videoId]: list.map((c) =>
-          c.id === commentId
-            ? { ...c, liked: !c.liked, likes: c.liked ? c.likes - 1 : c.likes + 1 }
-            : c
-        ),
-      };
+      return { ...prev, [videoId]: list.map((item) => item.id === commentId
+        ? { ...item, liked: !item.liked, likes: item.liked ? item.likes - 1 : item.likes + 1 }
+        : item) };
     });
   }, []);
 
