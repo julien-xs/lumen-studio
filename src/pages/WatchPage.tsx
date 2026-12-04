@@ -220,11 +220,49 @@ export const WatchPage: React.FC = () => {
     return String(base);
   })();
 
-  const handlePostComment = (e: React.FormEvent) => {
+  const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
-    addWatchComment(currentVideo.id, commentText);
+    const text = commentText.trim();
+    if (!text) return;
+    if (/^[a-f0-9]{24}$/i.test(currentVideo.id)) {
+      try {
+        const { comment } = await videoApi.addComment(currentVideo.id, text);
+        const mapped = {
+          id: String(comment._id),
+          author: comment.author?.displayName || 'Lumen Creator',
+          avatar: comment.author?.avatar || '',
+          time: 'Just now',
+          text: comment.text,
+          likes: Array.isArray(comment.likes) ? comment.likes.length : 0,
+          liked: false
+        };
+        setServerComments((prev) => ({ ...prev, [currentVideo.id]: [mapped, ...(prev[currentVideo.id] || [])] }));
+        setCommentText('');
+      } catch (error) {
+        console.error('Unable to post comment:', error);
+      }
+      return;
+    }
+    addWatchComment(currentVideo.id, text);
     setCommentText('');
+  };
+
+  const handleToggleCommentLike = async (commentId: string) => {
+    if (/^[a-f0-9]{24}$/i.test(commentId)) {
+      try {
+        const { liked, likesCount } = await videoApi.likeComment(commentId);
+        setServerComments((prev) => ({
+          ...prev,
+          [currentVideo.id]: (prev[currentVideo.id] || []).map((item) =>
+            item.id === commentId ? { ...item, liked, likes: likesCount } : item
+          )
+        }));
+      } catch (error) {
+        console.error('Unable to update comment reaction:', error);
+      }
+      return;
+    }
+    toggleCommentLike(currentVideo.id, commentId);
   };
 
   const shareUrl = `https://lumen.cinema/watch/${currentVideo.id}`;
@@ -723,7 +761,7 @@ export const WatchPage: React.FC = () => {
                     <div className="flex items-center gap-space-md pt-space-xs">
                       <button
                         type="button"
-                        onClick={() => toggleCommentLike(currentVideo.id, c.id)}
+                        onClick={() => handleToggleCommentLike(c.id)}
                         className={`flex items-center gap-space-xs font-label-md text-label-md transition-colors ${
                           c.liked
                             ? 'text-primary'
