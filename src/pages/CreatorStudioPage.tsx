@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SmartImage } from '../components/SmartImage';
 import { useLumen } from '../context/LumenContext';
 import { LUMEN_ASSETS } from '../data/lumenData';
@@ -69,6 +69,7 @@ export const CreatorStudioPage: React.FC = () => {
     user,
     navigate,
     studioVideos,
+    refreshStudioVideos,
     studioTagline,
     setStudioTagline,
     updateStudioVideo,
@@ -84,6 +85,13 @@ export const CreatorStudioPage: React.FC = () => {
   const [editTitle, setEditTitle] = useState('');
   const [editVisibility, setEditVisibility] = useState<StudioVisibility>('Public');
   const [editDuration, setEditDuration] = useState('');
+  const [studioError, setStudioError] = useState('');
+
+  useEffect(() => {
+    refreshStudioVideos().catch((error) => {
+      setStudioError(error instanceof Error ? error.message : 'Could not load your videos.');
+    });
+  }, [refreshStudioVideos]);
 
   const kpi = TIMEFRAME_KPIS[timeRange];
   const filteredRows = studioVideos.filter(
@@ -128,6 +136,7 @@ export const CreatorStudioPage: React.FC = () => {
   return (
     <div className="flex flex-col w-full">
       <div className="w-full px-margin py-space-xl flex flex-col gap-space-xl">
+        {studioError && <p role="alert" className="text-error font-body-sm text-body-sm">{studioError}</p>}
         {/* Studio Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-space-md">
           <div className="flex flex-col gap-space-xs">
