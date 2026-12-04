@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { authApi, getAccessToken, setAccessToken, videoApi } from '../services/api';
 import {
   ALL_CATALOG_VIDEOS,
   CREATORS,
@@ -26,9 +27,30 @@ import {
   StudioVisibility,
   UserProfile,
   VideoItem,
+  VideoCategory,
   WatchComment,
 } from '../types/lumen';
 
+const isDatabaseId = (value: string) => /^[a-f0-9]{24}$/i.test(value);
+
+function mapServerVideo(item: any): VideoItem {
+  const creator = item.owner && typeof item.owner === 'object' ? item.owner : {};
+  const seconds = Math.max(0, Number(item.durationSeconds) || 0);
+  const minutes = Math.floor(seconds / 60);
+  const duration = String(minutes).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+  const validCategories: VideoCategory[] = ['filmmaking', 'design', 'tech', 'music', 'science', 'gaming', 'essays'];
+  const category = validCategories.includes(item.category) ? item.category as VideoCategory : 'filmmaking';
+  return {
+    id: String(item._id), ownerId: String(creator._id || ''), playbackUrl: item.playbackUrl || '',
+    title: item.title || 'Untitled video', creator: creator.displayName || 'Lumen Creator',
+    creatorHandle: creator.handle ? '@' + creator.handle : '', creatorAvatar: creator.avatar || DEFAULT_USER_PROFILE.avatar,
+    creatorVerified: false, thumbnail: item.thumbnailUrl || WATCH_DEFAULT_VIDEO.thumbnail,
+    duration, durationSeconds: seconds, views: (Number(item.views) || 0).toLocaleString() + ' views',
+    viewsNum: Number(item.views) || 0, publishedAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString() : 'Recently',
+    category, categoryLabel: category.charAt(0).toUpperCase() + category.slice(1), description: item.description || '',
+    likesCount: Number(item.likesCount) || 0, chapters: [], badge: item.visibility === 'Unlisted' ? 'Unlisted' : undefined
+  };
+}
 interface LumenContextValue {
   screen: ScreenId;
   activeVideoId: string;
@@ -213,6 +235,23 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
 
+  useEffect(() => {
+    let mounted = true;
+    if (getAccessToken()) {
+      authApi.me().then(({ user: profile }) => {
+        if (mounted) setUser((prev) => ({ ...prev, ...profile, signedIn: true }));
+      }).catch(() => {
+        setAccessToken(null);
+        if (mounted) setUser((prev) => ({ ...prev, signedIn: false }));
+      });
+    }
+    videoApi.list().then(({ items }) => {
+      if (mounted) setVideos(items.map(mapServerVideo));
+    }).catch((error) => {
+      console.warn('Lumen API is not reachable; showing the local preview catalog.', error);
+    });
+    return () => { mounted = false; };
+  }, []);
   // Sync dark class on <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -331,6 +370,7 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const signOut = useCallback(() => {
+    setAccessToken(null);
     setUser((prev) => ({ ...prev, signedIn: false }));
     navigate('signin');
   }, [navigate]);
@@ -345,9 +385,15 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const toggleLikeVideo = useCallback((videoId: string) => {
-    setLikedIds((prev) =>
-      prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [videoId, ...prev]
-    );
+    if (isDatabaseId(videoId)) {
+      videoApi.like(videoId).then(({ liked, likesCount }) => {
+        setLikedIds((prev) => liked ? (prev.includes(videoId) ? prev : [videoId, ...prev]) : prev.filter((id) => id !== videoId));
+        setDislikedIds((prev) => prev.filter((id) => id !== videoId));
+        setVideos((prev) => prev.map((item) => item.id === videoId ? { ...item, likesCount } : item));
+      }).catch((error) => console.error('Unable to update video like:', error));
+      return;
+    }
+    setLikedIds((prev) => prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [videoId, ...prev]);
     setDislikedIds((prev) => prev.filter((id) => id !== videoId));
   }, []);
 
@@ -401,11 +447,17 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const toggleFollowCreator = useCallback((creatorIdOrHandle: string) => {
-    setFollowedCreators((prev) =>
-      prev.includes(creatorIdOrHandle)
-        ? prev.filter((id) => id !== creatorIdOrHandle)
-        : [...prev, creatorIdOrHandle]
-    );
+    if (isDatabaseId(creatorIdOrHandle)) {
+      videoApi.subscribe(creatorIdOrHandle).then(({ subscribed }) => {
+        setFollowedCreators((prev) => subscribed
+          ? (prev.includes(creatorIdOrHandle) ? prev : [...prev, creatorIdOrHandle])
+          : prev.filter((id) => id !== creatorIdOrHandle));
+      }).catch((error) => console.error('Unable to update subscription:', error));
+      return;
+    }
+    setFollowedCreators((prev) => prev.includes(creatorIdOrHandle)
+      ? prev.filter((id) => id !== creatorIdOrHandle)
+      : [...prev, creatorIdOrHandle]);
   }, []);
 
   const isFollowingCreator = useCallback(
@@ -457,6 +509,21 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (videoId: string, text: string) => {
       const clean = text.trim();
       if (!clean) return;
+      if (isDatabaseId(videoId)) {
+        videoApi.addComment(videoId, clean).then(({ comment }) => {
+          const author = comment.author || {};
+          const newComment: WatchComment = {
+            id: String(comment._id),
+            author: author.displayName || 'Creator',
+            avatar: author.avatar || '',
+            time: 'Just now',
+            text: comment.text,
+            likes: 0
+          };
+          setWatchComments((prev) => ({ ...prev, [videoId]: [newComment, ...(prev[videoId] || [])] }));
+        }).catch((error) => console.error('Unable to post comment:', error));
+        return;
+      }
       const newComment: WatchComment = {
         id: `wc-${Date.now()}`,
         author: user.displayName || 'You',
