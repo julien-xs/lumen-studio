@@ -4,7 +4,7 @@ import { StudioVisibility } from '../types/lumen';
 import { uploadVideoFile } from '../services/api';
 
 export const UploadModal: React.FC = () => {
-  const { uploadModalOpen, setUploadModalOpen } = useLumen();
+  const { uploadModalOpen, setUploadModalOpen, refreshStudioVideos, refreshVideos } = useLumen();
   const [title, setTitle] = useState('');
   const [visibility, setVisibility] = useState<StudioVisibility>('Public');
   const [duration, setDuration] = useState('12:40');
@@ -25,14 +25,16 @@ export const UploadModal: React.FC = () => {
     setSubmitting(true);
     setProgress(0);
     try {
-      await uploadVideoFile({ file: selectedFile, title: title.trim(), visibility, onProgress: setProgress });
+      const result = await uploadVideoFile({ file: selectedFile, title: title.trim(), visibility, onProgress: setProgress });
+      await refreshStudioVideos().catch((refreshError) => console.warn('Video uploaded; studio refresh failed:', refreshError));
+      await refreshVideos().catch((refreshError) => console.warn('Video uploaded; feed refresh failed:', refreshError));
       setTitle('');
       setVisibility('Public');
       setDuration('12:40');
       setSelectedFile(null);
       setProgress(100);
       setUploadModalOpen(false);
-      window.alert('Your video is uploaded and queued for processing. It will appear when transcoding finishes.');
+      window.alert('Your video is uploaded and queued for processing. Video ID: ' + result.videoId);
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'Video upload failed.');
     } finally {
