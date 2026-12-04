@@ -768,434 +768,104 @@ export const SignUpPage: React.FC = () => {
 /* -------------------------------------------------------------------------- */
 export const ForgotPasswordPage: React.FC = () => {
   const { navigate } = useLumen();
+  const [email, setEmail] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [resetEmail, setResetEmail] = useState('curator@lumen.film');
-  const [otp, setOtp] = useState<string[]>(['4', '8', '2', '9', '1', '0']);
-  const [secondsLeft, setSecondsLeft] = useState(45);
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showNewPw, setShowNewPw] = useState(false);
-  const [showConfirmPw, setShowConfirmPw] = useState(false);
-  const [mismatchError, setMismatchError] = useState(false);
-  const [resetSuccess, setResetSuccess] = useState(false);
-
-  const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
-
-  useEffect(() => {
-    if (step !== 2 || secondsLeft <= 0) return;
-    const timer = setInterval(() => {
-      setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [step, secondsLeft]);
-
-  const goToStep = (next: 1 | 2 | 3) => {
-    setStep(next);
-    if (next === 2) {
-      setSecondsLeft(45);
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setMessage('');
+    setError('');
+    setLoading(true);
+    try {
+      const result = await authApi.forgotPassword(email.trim());
+      setMessage(result.message);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not request a reset link.');
+    } finally {
+      setLoading(false);
     }
-  };
-
-  const handleOtpChange = (idx: number, raw: string) => {
-    const val = raw.replace(/[^0-9]/g, '').slice(-1);
-    const next = [...otp];
-    next[idx] = val;
-    setOtp(next);
-    if (val && idx < 5) {
-      otpRefs.current[idx + 1]?.focus();
-    }
-  };
-
-  const handleOtpKeyDown = (idx: number, e: React.KeyboardEvent) => {
-    if (e.key === 'Backspace' && !otp[idx] && idx > 0) {
-      otpRefs.current[idx - 1]?.focus();
-    }
-  };
-
-  const passwordScore = (() => {
-    let score = 0;
-    if (newPassword.length >= 6) score += 1;
-    if (newPassword.length >= 10) score += 1;
-    if (/[A-Z]/.test(newPassword) && /[0-9]/.test(newPassword)) score += 1;
-    if (/[^A-Za-z0-9]/.test(newPassword)) score += 1;
-    return score;
-  })();
-
-  const strengthLabels = ['Enter password', 'Weak', 'Fair', 'Good', 'Strong'];
-  const strengthText = newPassword.length === 0 ? strengthLabels[0] : strengthLabels[passwordScore];
-
-  const handleResetSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (confirmPassword && newPassword !== confirmPassword) {
-      setMismatchError(true);
-      return;
-    }
-    setMismatchError(false);
-    setResetSuccess(true);
-    setTimeout(() => {
-      navigate('signin');
-    }, 1400);
   };
 
   return (
     <AuthShell>
-      <div className="flex flex-col w-full">
-        <div className="w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-space-xl items-stretch">
-          {/* Left Panel */}
-          <div className="lg:col-span-6 relative rounded-xl overflow-hidden bg-surface-container-lowest shadow-xl min-h-[420px] lg:min-h-[640px] flex flex-col justify-between p-space-xl">
-            <SmartImage
-              src={LUMEN_ASSETS.authForgotStill}
-              alt="Screening room volumetric projector still"
-              className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 hover:scale-105"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-surface-container-lowest via-surface-container-lowest/60 to-surface-container-lowest/30" />
-
-            <div className="relative z-10 flex items-center justify-between gap-space-md">
-              <span className="inline-flex items-center gap-space-xs px-space-md py-space-xs rounded-full bg-surface-container/80 backdrop-blur-md font-label-sm text-label-sm uppercase tracking-wider text-primary">
-                <span className="w-1.5 h-1.5 rounded-full bg-tertiary" />
-                LUMEN SCREENING ROOM
-              </span>
-              <span className="font-label-sm text-label-sm uppercase tracking-widest text-on-surface-variant">
-                VOL. 04 / 2027
-              </span>
-            </div>
-
-            <div className="relative z-10 flex flex-col gap-space-lg mt-auto">
-              <blockquote className="font-headline-lg text-headline-lg text-on-surface tracking-tight">
-                “Cinema, creators, and culture — illuminated.”
-              </blockquote>
-              <div className="flex items-center justify-between gap-space-md pt-space-md">
-                <div className="flex flex-col">
-                  <span className="font-label-sm text-label-sm uppercase text-tertiary">
-                    Featured Selection
-                  </span>
-                  <span className="font-body-md text-body-md text-on-surface">
-                    Nocturne in Obsidian — Dir. Elena Vance
-                  </span>
-                </div>
-                <span className="material-symbols-outlined text-on-surface-variant">
-                  movie_filter
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Recovery Card */}
-          <div className="lg:col-span-6 flex items-center justify-center">
-            <div className="w-full max-w-md bg-surface-container rounded-xl shadow-xl p-space-xl flex flex-col gap-space-lg">
-              {/* Step Tabs */}
-              <div
-                aria-label="Password reset steps"
-                className="flex items-center justify-between gap-space-xs bg-surface-container-low p-space-xs rounded-lg"
-                role="tablist"
-              >
-                {(
-                  [
-                    { id: 1, label: '01. Request' },
-                    { id: 2, label: '02. Verify' },
-                    { id: 3, label: '03. Reset' },
-                  ] as { id: 1 | 2 | 3; label: string }[]
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => goToStep(t.id)}
-                    className={`flex-1 py-space-xs px-space-sm rounded-md font-label-sm text-label-sm uppercase transition-colors ${
-                      step === t.id
-                        ? 'bg-primary text-on-primary'
-                        : 'text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Step 1: Request Code */}
-              {step === 1 && (
-                <div className="flex flex-col gap-space-lg">
-                  <div className="flex flex-col gap-space-xs">
-                    <h1 className="font-headline-md text-headline-md text-on-surface">
-                      Reset your password
-                    </h1>
-                    <p className="font-body-md text-body-md text-on-surface-variant">
-                      Enter the email address associated with your Lumen account. We’ll send a
-                      6-digit verification code.
-                    </p>
-                  </div>
-
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      goToStep(2);
-                    }}
-                    className="flex flex-col gap-space-md"
-                  >
-                    <div className="flex flex-col gap-space-xs">
-                      <label
-                        className="font-label-md text-label-md text-on-surface-variant"
-                        htmlFor="reset-email"
-                      >
-                        Email address
-                      </label>
-                      <div className="relative flex items-center">
-                        <span className="material-symbols-outlined absolute left-space-md text-on-surface-variant text-[20px]">
-                          mail
-                        </span>
-                        <input
-                          id="reset-email"
-                          type="email"
-                          required
-                          value={resetEmail}
-                          onChange={(e) => setResetEmail(e.target.value)}
-                          placeholder="you@domain.com"
-                          className="w-full bg-surface-container-low text-on-surface placeholder:text-outline rounded-lg py-3 pl-11 pr-space-md font-body-md text-body-md focus:outline-none focus:bg-surface-container-high transition-colors"
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="w-full bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container font-label-lg text-label-lg py-3 px-space-lg rounded-lg transition-colors flex items-center justify-center gap-space-sm shadow-md"
-                    >
-                      <span>Send Verification Code</span>
-                      <span className="material-symbols-outlined text-[18px]">
-                        arrow_forward
-                      </span>
-                    </button>
-                  </form>
-
-                  <div className="flex items-center justify-center pt-space-xs">
-                    <button
-                      type="button"
-                      onClick={() => navigate('signin')}
-                      className="inline-flex items-center gap-space-xs font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">arrow_back</span>
-                      <span>Back to Sign In</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Step 2: OTP Verification */}
-              {step === 2 && (
-                <div className="flex flex-col gap-space-lg">
-                  <div className="flex flex-col gap-space-xs">
-                    <h2 className="font-headline-md text-headline-md text-on-surface">
-                      Enter verification code
-                    </h2>
-                    <p className="font-body-md text-body-md text-on-surface-variant">
-                      We sent a 6-digit code to{' '}
-                      <span className="text-on-surface font-medium">
-                        {resetEmail || 'curator@lumen.film'}
-                      </span>
-                      .
-                    </p>
-                  </div>
-
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      goToStep(3);
-                    }}
-                    className="flex flex-col gap-space-lg"
-                  >
-                    <div className="grid grid-cols-6 gap-space-sm">
-                      {otp.map((digit, idx) => (
-                        <input
-                          key={idx}
-                          ref={(el) => {
-                            otpRefs.current[idx] = el;
-                          }}
-                          aria-label={`Digit ${idx + 1}`}
-                          inputMode="numeric"
-                          maxLength={1}
-                          type="text"
-                          value={digit}
-                          onChange={(e) => handleOtpChange(idx, e.target.value)}
-                          onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                          className="w-full h-12 text-center bg-surface-container-low text-on-surface rounded-lg font-headline-sm text-headline-sm focus:outline-none focus:bg-surface-container-high transition-colors tabular-nums"
-                        />
-                      ))}
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="w-full bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container font-label-lg text-label-lg py-3 px-space-lg rounded-lg transition-colors flex items-center justify-center gap-space-sm shadow-md"
-                    >
-                      <span>Verify Code</span>
-                      <span className="material-symbols-outlined text-[18px]">verified</span>
-                    </button>
-                  </form>
-
-                  <div className="flex items-center justify-between font-body-sm text-body-sm">
-                    <button
-                      type="button"
-                      onClick={() => setSecondsLeft(45)}
-                      className="text-on-surface-variant hover:text-primary transition-colors tabular-nums"
-                    >
-                      Resend code in{' '}
-                      <span className="text-on-surface font-medium">
-                        {secondsLeft > 0
-                          ? `00:${String(secondsLeft).padStart(2, '0')}`
-                          : 'Now'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => goToStep(1)}
-                      className="text-primary hover:underline font-label-md text-label-md"
-                    >
-                      Change email
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Step 3: New Password */}
-              {step === 3 && (
-                <div className="flex flex-col gap-space-lg">
-                  <div className="flex flex-col gap-space-xs">
-                    <h2 className="font-headline-md text-headline-md text-on-surface">
-                      Create new password
-                    </h2>
-                    <p className="font-body-md text-body-md text-on-surface-variant">
-                      Choose a strong password of at least 8 characters to secure your screening
-                      room.
-                    </p>
-                  </div>
-
-                  <form onSubmit={handleResetSubmit} className="flex flex-col gap-space-md">
-                    <div className="flex flex-col gap-space-xs">
-                      <label
-                        className="font-label-md text-label-md text-on-surface-variant"
-                        htmlFor="new-password"
-                      >
-                        New Password
-                      </label>
-                      <div className="relative flex items-center">
-                        <input
-                          id="new-password"
-                          type={showNewPw ? 'text' : 'password'}
-                          required
-                          value={newPassword}
-                          onChange={(e) => {
-                            setNewPassword(e.target.value);
-                            setMismatchError(false);
-                          }}
-                          placeholder="Enter new password"
-                          className="w-full bg-surface-container-low text-on-surface placeholder:text-outline rounded-lg py-3 pl-space-md pr-11 font-body-md text-body-md focus:outline-none focus:bg-surface-container-high transition-colors"
-                        />
-                        <button
-                          aria-label="Toggle password visibility"
-                          type="button"
-                          onClick={() => setShowNewPw((s) => !s)}
-                          className="absolute right-space-md text-on-surface-variant hover:text-on-surface transition-colors"
-                        >
-                          <span className="material-symbols-outlined text-[20px]">
-                            {showNewPw ? 'visibility_off' : 'visibility'}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Password Strength Indicator */}
-                    <div className="flex flex-col gap-space-xs">
-                      <div className="grid grid-cols-4 gap-space-xs">
-                        {[0, 1, 2, 3].map((idx) => (
-                          <div
-                            key={idx}
-                            className={`h-1.5 rounded-full transition-colors ${
-                              idx < passwordScore
-                                ? passwordScore >= 3
-                                  ? 'bg-primary'
-                                  : 'bg-tertiary'
-                                : 'bg-surface-container-high'
-                            }`}
-                          />
-                        ))}
-                      </div>
-                      <div className="flex items-center justify-between font-label-sm text-label-sm">
-                        <span className="text-on-surface-variant">Password strength</span>
-                        <span
-                          className={
-                            passwordScore >= 3
-                              ? 'text-primary'
-                              : passwordScore >= 1
-                                ? 'text-tertiary'
-                                : 'text-on-surface-variant'
-                          }
-                        >
-                          {strengthText}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-space-xs">
-                      <label
-                        className="font-label-md text-label-md text-on-surface-variant"
-                        htmlFor="confirm-password"
-                      >
-                        Confirm Password
-                      </label>
-                      <div className="relative flex items-center">
-                        <input
-                          id="confirm-password"
-                          type={showConfirmPw ? 'text' : 'password'}
-                          required
-                          value={confirmPassword}
-                          onChange={(e) => {
-                            setConfirmPassword(e.target.value);
-                            setMismatchError(false);
-                          }}
-                          placeholder="Re-enter new password"
-                          className="w-full bg-surface-container-low text-on-surface placeholder:text-outline rounded-lg py-3 pl-space-md pr-11 font-body-md text-body-md focus:outline-none focus:bg-surface-container-high transition-colors"
-                        />
-                        <button
-                          aria-label="Toggle confirm password visibility"
-                          type="button"
-                          onClick={() => setShowConfirmPw((s) => !s)}
-                          className="absolute right-space-md text-on-surface-variant hover:text-on-surface transition-colors"
-                        >
-                          <span className="material-symbols-outlined text-[20px]">
-                            {showConfirmPw ? 'visibility_off' : 'visibility'}
-                          </span>
-                        </button>
-                      </div>
-                      {mismatchError && (
-                        <span className="font-body-sm text-body-sm text-error">
-                          Passwords do not match.
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="w-full bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container font-label-lg text-label-lg py-3 px-space-lg rounded-lg transition-colors flex items-center justify-center gap-space-sm shadow-md mt-space-xs"
-                    >
-                      <span>Reset Password</span>
-                      <span className="material-symbols-outlined text-[18px]">check_circle</span>
-                    </button>
-                  </form>
-
-                  {resetSuccess && (
-                    <div className="flex items-center gap-space-sm bg-surface-container-high text-primary p-space-md rounded-lg font-body-sm text-body-sm">
-                      <span
-                        className="material-symbols-outlined text-[20px]"
-                        style={{ fontVariationSettings: "'FILL' 1" }}
-                      >
-                        check_circle
-                      </span>
-                      <span>Password updated. Redirecting you to Sign In…</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
+      <div className="w-full max-w-lg bg-surface-container rounded-xl shadow-xl p-space-xl flex flex-col gap-space-lg">
+        <div className="flex flex-col gap-space-xs">
+          <span className="font-label-sm text-label-sm uppercase tracking-widest text-primary">ACCOUNT RECOVERY</span>
+          <h1 className="font-headline-md text-headline-md text-on-surface">Reset your password</h1>
+          <p className="font-body-md text-body-md text-on-surface-variant">Enter the email address on your account. We'll send a secure, time-limited password reset link.</p>
         </div>
+        <form onSubmit={submit} className="flex flex-col gap-space-md">
+          <label className="flex flex-col gap-space-xs">
+            <span className="font-label-md text-label-md text-on-surface-variant">Email address</span>
+            <input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" className="w-full bg-surface-container-low text-on-surface rounded-lg px-space-md py-3 font-body-md text-body-md focus:outline-none focus:bg-surface-container-high"/>
+          </label>
+          {error && <p role="alert" className="text-error font-body-sm text-body-sm">{error}</p>}
+          {message && <p role="status" className="text-primary font-body-sm text-body-sm">{message} Check your email, then open the reset link on this device.</p>}
+          <button type="submit" disabled={loading} className="w-full bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container disabled:opacity-60 font-label-lg text-label-lg py-3 rounded-lg transition-colors">
+            {loading ? 'Sending…' : 'Send reset link'}
+          </button>
+        </form>
+        <button type="button" onClick={() => navigate('signin')} className="text-on-surface-variant hover:text-primary font-label-md text-label-md">Back to Sign In</button>
+      </div>
+    </AuthShell>
+  );
+};
+
+export const ResetPasswordPage: React.FC = () => {
+  const { navigate } = useLumen();
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [loading, setLoading] = useState(false);
+  const token = typeof window !== 'undefined' ? window.location.hash.split('/').pop() || '' : '';
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setSuccess('');
+    if (password !== confirmPassword) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await authApi.resetPassword(token, password);
+      setSuccess(result.message);
+      window.setTimeout(() => navigate('signin'), 1200);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not reset your password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <AuthShell>
+      <div className="w-full max-w-lg bg-surface-container rounded-xl shadow-xl p-space-xl flex flex-col gap-space-lg">
+        <div className="flex flex-col gap-space-xs">
+          <span className="font-label-sm text-label-sm uppercase tracking-widest text-primary">SECURE ACCOUNT</span>
+          <h1 className="font-headline-md text-headline-md text-on-surface">Choose a new password</h1>
+          <p className="font-body-md text-body-md text-on-surface-variant">Use at least 10 characters. Your reset link expires after 30 minutes.</p>
+        </div>
+        <form onSubmit={submit} className="flex flex-col gap-space-md">
+          <label className="flex flex-col gap-space-xs">
+            <span className="font-label-md text-label-md text-on-surface-variant">New password</span>
+            <input type="password" required minLength={10} maxLength={128} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} className="w-full bg-surface-container-low text-on-surface rounded-lg px-space-md py-3"/>
+          </label>
+          <label className="flex flex-col gap-space-xs">
+            <span className="font-label-md text-label-md text-on-surface-variant">Confirm new password</span>
+            <input type="password" required minLength={10} maxLength={128} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className="w-full bg-surface-container-low text-on-surface rounded-lg px-space-md py-3"/>
+          </label>
+          {error && <p role="alert" className="text-error font-body-sm text-body-sm">{error}</p>}
+          {success && <p role="status" className="text-primary font-body-sm text-body-sm">{success} Redirecting to sign in…</p>}
+          <button type="submit" disabled={loading || !token} className="w-full bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container disabled:opacity-60 font-label-lg text-label-lg py-3 rounded-lg transition-colors">
+            {loading ? 'Updating…' : 'Update password'}
+          </button>
+        </form>
+        <button type="button" onClick={() => navigate('signin')} className="text-on-surface-variant hover:text-primary font-label-md text-label-md">Back to Sign In</button>
       </div>
     </AuthShell>
   );
