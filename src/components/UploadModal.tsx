@@ -1,25 +1,43 @@
 import React, { useState } from 'react';
 import { useLumen } from '../context/LumenContext';
 import { StudioVisibility } from '../types/lumen';
+import { uploadVideoFile } from '../services/api';
 
 export const UploadModal: React.FC = () => {
-  const { uploadModalOpen, setUploadModalOpen, uploadStudioVideo } = useLumen();
+  const { uploadModalOpen, setUploadModalOpen } = useLumen();
   const [title, setTitle] = useState('');
   const [visibility, setVisibility] = useState<StudioVisibility>('Public');
   const [duration, setDuration] = useState('12:40');
-  const [selectedFile, setSelectedFile] = useState<string>('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   if (!uploadModalOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-    uploadStudioVideo({ title, visibility, duration });
-    setTitle('');
-    setVisibility('Public');
-    setDuration('12:40');
-    setSelectedFile('');
-    setUploadModalOpen(false);
+    if (!title.trim() || !selectedFile) {
+      setError('Choose a video file and enter a title.');
+      return;
+    }
+    setError('');
+    setSubmitting(true);
+    setProgress(0);
+    try {
+      await uploadVideoFile({ file: selectedFile, title: title.trim(), visibility, onProgress: setProgress });
+      setTitle('');
+      setVisibility('Public');
+      setDuration('12:40');
+      setSelectedFile(null);
+      setProgress(100);
+      setUploadModalOpen(false);
+      window.alert('Your video is uploaded and queued for processing. It will appear when transcoding finishes.');
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : 'Video upload failed.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -50,18 +68,20 @@ export const UploadModal: React.FC = () => {
               cloud_upload
             </span>
             <span className="font-label-lg text-label-lg text-on-surface">
-              {selectedFile || 'Select 4K/1080p master file or thumbnail'}
+              {selectedFile?.name || 'Select 4K/1080p master file'}
             </span>
             <span className="font-body-sm text-body-sm text-on-surface-variant">
-              MP4, MOV, or ProRes up to 12GB
+              MP4, MOV, or WebM up to 12GB
             </span>
             <input
               type="file"
+              accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+              disabled={submitting}
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) {
-                  setSelectedFile(file.name);
+                  setSelectedFile(file);
                   if (!title) {
                     setTitle(file.name.replace(/\.[^/.]+$/, ''));
                   }
@@ -70,6 +90,11 @@ export const UploadModal: React.FC = () => {
             />
           </label>
 
+          {error && <p role="alert" className="text-error font-body-sm text-body-sm">{error}</p>}
+          {submitting && <div className="flex flex-col gap-1">
+            <div className="flex justify-between text-on-surface-variant font-body-sm text-body-sm"><span>Uploading video</span><span>{progress}%</span></div>
+            <div className="h-2 rounded-full bg-surface-container-high overflow-hidden"><div className="h-full bg-primary transition-all" style={{ width: progress + '%' }} /></div>
+          </div>}
           <label className="flex flex-col gap-space-xs">
             <span className="font-label-md text-label-md text-on-surface-variant">
               Video Title
@@ -117,15 +142,17 @@ export const UploadModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setUploadModalOpen(false)}
+              disabled={submitting}
               className="px-space-md py-space-sm rounded-lg font-label-lg text-label-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
             >
               Cancel
             </button>
             <button
               type="submit"
+              disabled={submitting || !selectedFile || !title.trim()}
               className="bg-primary-container hover:bg-primary text-on-primary-container hover:text-on-primary px-space-lg py-space-sm rounded-lg font-label-lg text-label-lg transition-colors"
             >
-              Publish Video
+              {submitting ? (progress === 100 ? 'Queueing…' : 'Uploading…') : 'Publish Video'}
             </button>
           </div>
         </form>
