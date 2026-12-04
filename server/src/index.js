@@ -103,7 +103,14 @@ app.post('/api/auth/forgot-password', asyncRoute(async (req, res) => {
     const token = randomToken(32);
     user.resetTokenHash = hashToken(token); user.resetTokenExpires = new Date(Date.now() + 1800000); await user.save();
     const base = (process.env.CLIENT_ORIGIN || 'http://localhost:3000').split(',')[0].replace(/\/$/, '');
-    await sendMail({ to: email, subject: 'Reset your Lumen password', text: 'Reset your password: ' + base + '/#/reset-password/' + token + '. Link expires in 30 minutes.' });
+    const resetUrl = base + '/#/reset-password/' + token;
+    const sent = await sendMail({ to: email, subject: 'Reset your Lumen password', text: 'Reset your password: ' + resetUrl + '. Link expires in 30 minutes.' });
+    if (!sent && process.env.NODE_ENV !== 'production') {
+      return res.json({
+        message: 'Development mode: email is not configured. Use this temporary reset link.',
+        developmentResetUrl: resetUrl
+      });
+    }
   }
   res.json({ message: 'If an account exists for that email, password reset instructions have been sent.' });
 }));
