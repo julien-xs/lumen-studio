@@ -42,6 +42,7 @@ function mapServerVideo(item: any): VideoItem {
   const category = validCategories.includes(item.category) ? item.category as VideoCategory : 'filmmaking';
   return {
     id: String(item._id), ownerId: String(creator._id || ''), playbackUrl: item.playbackUrl || '',
+    variants: Array.isArray(item.variants) ? item.variants : [],
     title: item.title || 'Untitled video', creator: creator.displayName || 'Lumen Creator',
     creatorHandle: creator.handle ? '@' + creator.handle : '', creatorAvatar: creator.avatar || DEFAULT_USER_PROFILE.avatar,
     creatorVerified: false, thumbnail: item.thumbnailUrl || WATCH_DEFAULT_VIDEO.thumbnail,
@@ -253,6 +254,21 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     return () => { mounted = false; };
   }, []);
+  // Resolve direct links to videos that are not in the first feed page.
+  useEffect(() => {
+    if (!isDatabaseId(activeVideoId) || videos.some((item) => item.id === activeVideoId)) return;
+    let cancelled = false;
+    videoApi.get(activeVideoId).then(({ video }) => {
+      if (!cancelled && video) {
+        const mapped = mapServerVideo(video);
+        setVideos((prev) => prev.some((item) => item.id === mapped.id) ? prev : [mapped, ...prev]);
+      }
+    }).catch((error) => {
+      if (!cancelled) console.warn('Unable to load requested video:', error);
+    });
+    return () => { cancelled = true; };
+  }, [activeVideoId, videos]);
+
   // Sync dark class on <html>
   useEffect(() => {
     const root = document.documentElement;
