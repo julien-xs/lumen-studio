@@ -31,7 +31,15 @@ export const videoApi = {
   view: (id: string) => apiRequest<any>('/videos/' + encodeURIComponent(id) + '/view', { method: 'POST' }),
   comments: (id: string) => apiRequest<any>('/videos/' + encodeURIComponent(id) + '/comments'),
   addComment: (id: string, text: string) => apiRequest<any>('/videos/' + encodeURIComponent(id) + '/comments', { method: 'POST', body: JSON.stringify({ text }) }),
-  subscribe: (id: string) => apiRequest<any>('/channels/' + encodeURIComponent(id) + '/subscribe', { method: 'POST' })
+  subscribe: (id: string) => apiRequest<any>('/channels/' + encodeURIComponent(id) + '/subscribe', { method: 'POST' }),
+  likeComment: (id: string) => apiRequest<any>('/comments/' + encodeURIComponent(id) + '/like', { method: 'POST' })
+};
+export const playlistApi = {
+  list: () => apiRequest<any>('/playlists'),
+  create: (title: string, visibility: 'Private' | 'Public') => apiRequest<any>('/playlists', { method: 'POST', body: JSON.stringify({ title, visibility }) }),
+  remove: (id: string) => apiRequest<any>('/playlists/' + encodeURIComponent(id), { method: 'DELETE' }),
+  addVideo: (id: string, videoId: string) => apiRequest<any>('/playlists/' + encodeURIComponent(id) + '/videos', { method: 'POST', body: JSON.stringify({ videoId }) }),
+  removeVideo: (id: string, videoId: string) => apiRequest<any>('/playlists/' + encodeURIComponent(id) + '/videos/' + encodeURIComponent(videoId), { method: 'DELETE' })
 };
 export async function uploadVideoFile(args: { file: File; title: string; description?: string; visibility: string; onProgress?: (percent: number) => void }): Promise<{ videoId: string; status: string }> {
   const started = await apiRequest<any>('/uploads', { method: 'POST', body: JSON.stringify({
