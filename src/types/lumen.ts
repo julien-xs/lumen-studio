@@ -10,7 +10,8 @@ export type ScreenId =
   | 'settings'
   | 'signin'
   | 'signup'
-  | 'forgot-password';
+  | 'forgot-password'
+  | 'reset-password';
 
 export type VideoCategory =
   | 'filmmaking'
