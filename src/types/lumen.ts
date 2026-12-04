@@ -32,6 +32,7 @@ export interface VideoItem {
   id: string;
   ownerId?: string;
   playbackUrl?: string;
+  variants?: { label: string; url: string; width: number; height: number }[];
   title: string;
   creator: string;
   creatorHandle: string;
