@@ -64,7 +64,7 @@ export const DiscoverPage: React.FC = () => {
             <div className="max-w-2xl flex flex-col gap-space-md">
               <button
                 type="button"
-                onClick={() => navigate('channel', { channelId: 'elena-rostova' })}
+                onClick={() => navigate('channel', { channelId: heroVideo.ownerId || 'elena-rostova' })}
                 className="flex items-center gap-space-sm w-fit hover:opacity-90 transition-opacity text-left"
               >
                 <SmartImage
