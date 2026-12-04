@@ -37,14 +37,37 @@ export const WatchPage: React.FC = () => {
   const [isMuted, setIsMuted] = useState(false);
   const [speed, setSpeed] = useState<'0.5x' | '1x' | '1.25x' | '1.5x' | '2x'>('1x');
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
-  const [quality, setQuality] = useState<'4K' | '1080p' | '720p'>('4K');
+  const [quality, setQuality] = useState<string>('Auto');
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
   const [commentText, setCommentText] = useState('');
+  const [serverComments, setServerComments] = useState<Record<string, any[]>>({});
   const [openReplies, setOpenReplies] = useState<Record<string, boolean>>({});
+
+
+  useEffect(() => {
+    if (!/^[a-f0-9]{24}$/i.test(currentVideo.id)) return;
+    let cancelled = false;
+    videoApi.comments(currentVideo.id).then(({ items }) => {
+      if (cancelled) return;
+      const mapped = (items || []).map((item: any) => ({
+        id: String(item._id),
+        author: item.author?.displayName || 'Lumen Creator',
+        avatar: item.author?.avatar || '',
+        time: item.createdAt ? new Date(item.createdAt).toLocaleString() : '',
+        text: item.text,
+        likes: Array.isArray(item.likes) ? item.likes.length : 0,
+        liked: false
+      }));
+      setServerComments((prev) => ({ ...prev, [currentVideo.id]: mapped }));
+    }).catch((error) => {
+      console.error('Unable to load comments:', error);
+    });
+    return () => { cancelled = true; };
+  }, [currentVideo.id]);
 
   // Load a real HLS stream for database-backed videos.
   useEffect(() => {
@@ -120,7 +143,7 @@ export const WatchPage: React.FC = () => {
 
   // Simulated playback timer
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || currentVideo.playbackUrl) return;
     const multiplier = parseFloat(speed) || 1;
     const interval = setInterval(() => {
       setSeekPct((prev) => {
@@ -138,7 +161,7 @@ export const WatchPage: React.FC = () => {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [isPlaying, speed, currentVideo.durationSeconds, currentVideo.id, navigate, settings.playback.autoplayNext]);
+  }, [isPlaying, speed, currentVideo.durationSeconds, currentVideo.id, currentVideo.playbackUrl, navigate, settings.playback.autoplayNext]);
 
   const formatTimeFromPct = (pct: number) => {
     const totalSec = Math.round((pct / 100) * currentVideo.durationSeconds);
@@ -187,10 +210,12 @@ export const WatchPage: React.FC = () => {
   const isLiked = likedIds.includes(currentVideo.id);
   const isDisliked = dislikedIds.includes(currentVideo.id);
   const isSubscribed = isFollowingCreator(currentVideo.ownerId || currentVideo.creatorHandle);
-  const comments = watchComments[currentVideo.id] || watchComments['nocturne-anamorphic'] || [];
+  const comments = /^[a-f0-9]{24}$/i.test(currentVideo.id)
+    ? (serverComments[currentVideo.id] || watchComments[currentVideo.id] || [])
+    : (watchComments[currentVideo.id] || watchComments['nocturne-anamorphic'] || []);
 
   const formattedLikes = (() => {
-    const base = currentVideo.likesCount + (isLiked ? 100 : 0);
+    const base = currentVideo.likesCount;
     if (base >= 1000) return `${(base / 1000).toFixed(1)}K`;
     return String(base);
   })();
@@ -403,24 +428,27 @@ export const WatchPage: React.FC = () => {
                     </button>
                     {qualityMenuOpen && (
                       <div className="absolute bottom-full right-0 mb-space-sm bg-surface-container-high rounded-xl shadow-xl p-space-xs flex flex-col min-w-[120px] z-30">
-                        {(
-                          [
-                            { id: '4K', label: '4K Ultra HD' },
-                            { id: '1080p', label: '1080p HD' },
-                            { id: '720p', label: '720p' },
-                          ] as const
+                        {(currentVideo.playbackUrl
+                          ? [{ id: 'Auto', label: 'Auto' }, ...(currentVideo.variants || []).map((variant) => ({ id: variant.label, label: variant.label }))]
+                          : [{ id: '4K', label: '4K Ultra HD' }, { id: '1080p', label: '1080p HD' }, { id: '720p', label: '720p' }]
                         ).map((q) => (
                           <button
                             key={q.id}
                             type="button"
                             onClick={() => {
+                              if (hlsRef.current) {
+                                if (q.id === 'Auto') hlsRef.current.currentLevel = -1;
+                                else {
+                                  const height = Number(q.id.replace(/[^0-9]/g, ''));
+                                  const level = hlsRef.current.levels.findIndex((item) => item.height === height);
+                                  if (level >= 0) hlsRef.current.currentLevel = level;
+                                }
+                              }
                               setQuality(q.id);
                               setQualityMenuOpen(false);
                             }}
                             className={`px-space-md py-space-xs rounded-lg text-left font-label-md text-label-md ${
-                              quality === q.id
-                                ? 'text-primary bg-primary-container/20'
-                                : 'text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface'
+                              quality === q.id ? 'text-primary bg-primary-container/20' : 'text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface'
                             }`}
                           >
                             {q.label}
@@ -553,7 +581,7 @@ export const WatchPage: React.FC = () => {
           <div className="bg-surface-container rounded-xl p-space-lg flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
             <button
               type="button"
-              onClick={() => navigate('channel', { channelId: 'kaelen-vance' })}
+              onClick={() => navigate('channel', { channelId: currentVideo.ownerId || 'kaelen-vance' })}
               className="flex items-center gap-space-md min-w-0 text-left group"
             >
               <SmartImage
