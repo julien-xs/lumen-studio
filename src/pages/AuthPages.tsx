@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { SmartImage } from '../components/SmartImage';
 import { useLumen } from '../context/LumenContext';
 import { LUMEN_ASSETS } from '../data/lumenData';
+import { authApi, setAccessToken } from '../services/api';
 
 const AuthShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { navigate } = useLumen();
@@ -42,12 +43,20 @@ export const SignInPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [authError, setAuthError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mode === 'signup') {
-      signIn(email || 'elena@lumen.cinema', fullName || 'Elena Rostova');
-    } else {
-      signIn(email || 'elena@lumen.cinema');
+    setAuthError('');
+    setSubmitting(true);
+    try {
+      const result = await authApi.login({ email: email.trim(), password });
+      setAccessToken(result.token);
+      signIn(result.user.email, result.user.displayName);
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Unable to sign in.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -216,6 +225,7 @@ export const SignInPage: React.FC = () => {
                   </div>
                 </div>
 
+                {authError && <p role="alert" className="text-error font-body-sm text-body-sm">{authError}</p>}
                 {mode === 'signin' && (
                   <div className="flex items-center justify-between pt-space-xs">
                     <label className="inline-flex items-center gap-space-sm cursor-pointer group">
@@ -248,9 +258,10 @@ export const SignInPage: React.FC = () => {
 
                 <button
                   type="submit"
-                  className="w-full mt-space-xs py-3 px-space-lg rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-lg text-label-lg transition-all shadow-md hover:shadow-lg active:scale-[0.99]"
+                  disabled={submitting}
+                  className="w-full mt-space-xs py-3 px-space-lg rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-lg text-label-lg transition-all shadow-md hover:shadow-lg active:scale-[0.99] disabled:opacity-60"
                 >
-                  {mode === 'signin' ? 'Sign In' : 'Create Account'}
+                  {submitting ? 'Signing in…' : 'Sign In'}
                 </button>
               </form>
 
@@ -266,7 +277,7 @@ export const SignInPage: React.FC = () => {
               <div className="grid grid-cols-3 gap-space-sm">
                 <button
                   type="button"
-                  onClick={() => signIn('elena@lumen.cinema')}
+                  onClick={() => setAuthError('Social sign-in is not configured yet. Use email and password.')}
                   className="flex items-center justify-center gap-space-xs py-2.5 px-space-md rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md transition-colors"
                 >
                   <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
@@ -279,7 +290,7 @@ export const SignInPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => signIn('elena@lumen.cinema')}
+                  onClick={() => setAuthError('Social sign-in is not configured yet. Use email and password.')}
                   className="flex items-center justify-center gap-space-xs py-2.5 px-space-md rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md transition-colors"
                 >
                   <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
@@ -289,7 +300,7 @@ export const SignInPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => signIn('elena@lumen.cinema')}
+                  onClick={() => setAuthError('Social sign-in is not configured yet. Use email and password.')}
                   className="flex items-center justify-center gap-space-xs py-2.5 px-space-md rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md transition-colors"
                 >
                   <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
@@ -334,9 +345,12 @@ export const SignInPage: React.FC = () => {
 /* 2. SIGN UP PAGE                                                            */
 /* -------------------------------------------------------------------------- */
 export const SignUpPage: React.FC = () => {
-  const { navigate, signIn } = useLumen();
+  const { navigate, signIn, updateUser } = useLumen();
 
   const [step, setStep] = useState<1 | 2>(1);
+  const [authError, setAuthError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [developmentCode, setDevelopmentCode] = useState('');
   const [fullname, setFullname] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -396,12 +410,45 @@ export const SignUpPage: React.FC = () => {
     otpRefs.current[focusIdx]?.focus();
   };
 
-  const handleVerifySubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setVerified(true);
-    setTimeout(() => {
-      signIn(email || 'elena@lumen.film', fullname || 'Elena Rostova');
-    }, 900);
+    setAuthError('');
+    setSubmitting(true);
+    try {
+      const result = await authApi.register({ displayName: fullname.trim(), email: email.trim(), password });
+      setDevelopmentCode(result.developmentCode || '');
+      setOtp(['', '', '', '', '', '']);
+      goToStep(2);
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Unable to create account.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setSubmitting(true);
+    try {
+      const result = await authApi.verifyEmail({ email: email.trim(), code: otp.join('') });
+      setAccessToken(result.token);
+      updateUser({
+        displayName: result.user.displayName,
+        email: result.user.email,
+        handle: result.user.handle,
+        avatar: result.user.avatar || '',
+        bio: result.user.bio || '',
+        location: result.user.location || '',
+        signedIn: true
+      });
+      setVerified(true);
+      window.setTimeout(() => signIn(result.user.email, result.user.displayName), 400);
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Email verification failed.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -491,11 +538,9 @@ export const SignUpPage: React.FC = () => {
                     </p>
                   </div>
 
+                  {authError && <p role="alert" className="text-error font-body-sm text-body-sm">{authError}</p>}
                   <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      goToStep(2);
-                    }}
+                    onSubmit={handleRegisterSubmit}
                     className="flex flex-col gap-space-md"
                   >
                     <div className="flex flex-col gap-space-xs">
@@ -568,7 +613,7 @@ export const SignUpPage: React.FC = () => {
                       type="submit"
                       className="w-full mt-space-xs bg-primary-container text-on-primary-container hover:bg-primary hover:text-on-primary font-label-lg text-label-lg py-3 rounded-lg transition-all shadow-md flex items-center justify-center gap-space-sm"
                     >
-                      <span>Continue</span>
+                      <span>{submitting ? 'Creating account…' : 'Continue'}</span>
                       <span className="material-symbols-outlined text-lg">arrow_forward</span>
                     </button>
                   </form>
@@ -640,6 +685,8 @@ export const SignUpPage: React.FC = () => {
                     </p>
                   </div>
 
+                  {developmentCode && <p className="rounded-lg bg-primary/10 text-primary p-space-sm font-body-sm text-body-sm">Development verification code: <strong>{developmentCode}</strong></p>}
+                  {authError && <p role="alert" className="text-error font-body-sm text-body-sm">{authError}</p>}
                   <form onSubmit={handleVerifySubmit} className="flex flex-col gap-space-lg">
                     <div className="grid grid-cols-6 gap-space-sm">
                       {otp.map((digit, idx) => (
@@ -663,13 +710,14 @@ export const SignUpPage: React.FC = () => {
 
                     <button
                       type="submit"
-                      className={`w-full font-label-lg text-label-lg py-3 rounded-lg transition-all shadow-md flex items-center justify-center gap-space-sm ${
+                      disabled={submitting || otp.join('').length !== 6}
+                      className={`w-full font-label-lg text-label-lg py-3 rounded-lg transition-all shadow-md flex items-center justify-center gap-space-sm disabled:opacity-60 ${
                         verified
                           ? 'bg-primary text-on-primary'
                           : 'bg-primary-container text-on-primary-container hover:bg-primary hover:text-on-primary'
                       }`}
                     >
-                      <span>{verified ? 'Account Verified' : 'Verify & Create Account'}</span>
+                      <span>{verified ? 'Account Verified' : submitting ? 'Verifying…' : 'Verify & Create Account'}</span>
                       <span className="material-symbols-outlined text-lg">
                         {verified ? 'verified' : 'check_circle'}
                       </span>
@@ -687,8 +735,17 @@ export const SignUpPage: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      disabled={secondsLeft > 0}
-                      onClick={() => setSecondsLeft(45)}
+                      disabled={secondsLeft > 0 || submitting}
+                      onClick={async () => {
+                        setAuthError('');
+                        try {
+                          const result = await authApi.resendVerification(email.trim());
+                          setDevelopmentCode(result.developmentCode || '');
+                          setSecondsLeft(45);
+                        } catch (error) {
+                          setAuthError(error instanceof Error ? error.message : 'Could not resend the code.');
+                        }
+                      }}
                       className="font-label-md text-label-md text-on-surface-variant disabled:opacity-60 hover:text-primary transition-colors tabular-nums"
                     >
                       {secondsLeft > 0
