@@ -1,4 +1,7 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import {
+  S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand,
+  ListObjectsV2Command, DeleteObjectsCommand
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 let client;
@@ -40,10 +43,26 @@ export async function uploadFile(key, body, contentType) {
     CacheControl: key.endsWith('.m3u8') ? 'no-cache' : 'public, max-age=31536000, immutable'
   }));
 }
-export async function deleteObject(key) {
+export async function deleteSourceObject(key) {
   await getStorage().send(new DeleteObjectCommand({ Bucket: sourceBucketName(), Key: key }));
 }
+export async function deletePublicPrefix(prefix) {
+  const s3 = getStorage();
+  let continuationToken;
+  do {
+    const page = await s3.send(new ListObjectsV2Command({
+      Bucket: bucketName(), Prefix: prefix, ContinuationToken: continuationToken
+    }));
+    const objects = (page.Contents || []).filter((item) => item.Key).map((item) => ({ Key: item.Key }));
+    if (objects.length) {
+      await s3.send(new DeleteObjectsCommand({
+        Bucket: bucketName(), Delete: { Objects: objects, Quiet: true }
+      }));
+    }
+    continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (continuationToken);
+}
 export function publicObjectUrl(key) {
-  const base = process.env.B2_PUBLIC_BASE_URL.replace(/\\/+$/, '');
+  const base = process.env.B2_PUBLIC_BASE_URL.replace(/\/+$/, '');
   return base + '/' + key.split('/').map(encodeURIComponent).join('/');
 }
