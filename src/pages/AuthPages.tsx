@@ -52,6 +52,15 @@ export const SignInPage: React.FC = () => {
     try {
       const result = await authApi.login({ email: email.trim(), password });
       setAccessToken(result.token);
+      updateUser({
+        displayName: result.user.displayName,
+        email: result.user.email,
+        handle: result.user.handle,
+        avatar: result.user.avatar || '',
+        bio: result.user.bio || '',
+        location: result.user.location || '',
+        signedIn: true
+      });
       signIn(result.user.email, result.user.displayName);
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : 'Unable to sign in.');
