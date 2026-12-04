@@ -12,6 +12,7 @@ import {
   ForgotPasswordPage,
   SignInPage,
   SignUpPage,
+  ResetPasswordPage,
 } from './pages/AuthPages';
 import { ChannelPage } from './pages/ChannelPage';
 import { CreatorStudioPage } from './pages/CreatorStudioPage';
@@ -29,6 +30,7 @@ const LumenShell: React.FC = () => {
   if (screen === 'signin') return <SignInPage />;
   if (screen === 'signup') return <SignUpPage />;
   if (screen === 'forgot-password') return <ForgotPasswordPage />;
+  if (screen === 'reset-password') return <ResetPasswordPage />;
 
   const renderPage = () => {
     switch (screen) {

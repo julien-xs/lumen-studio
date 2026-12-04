@@ -16,12 +16,14 @@ const TOPIC_FILTERS: { id: 'all' | VideoCategory; label: string }[] = [
 ];
 
 export const DiscoverPage: React.FC = () => {
-  const { navigate, savedIds, toggleSaveVideo } = useLumen();
+  const { navigate, savedIds, toggleSaveVideo, videos } = useLumen();
   const [selectedCategory, setSelectedCategory] = useState<'all' | VideoCategory>('all');
 
-  const isHeroSaved = savedIds.includes(HERO_FEATURED_VIDEO.id);
+  const liveCatalog = videos.length > 0 ? videos : DISCOVER_VIDEOS;
+  const heroVideo = videos.length > 0 ? videos[0] : HERO_FEATURED_VIDEO;
+  const isHeroSaved = savedIds.includes(heroVideo.id);
 
-  const filteredVideos = DISCOVER_VIDEOS.filter(
+  const filteredVideos = liveCatalog.filter(
     (v) => selectedCategory === 'all' || v.category === selectedCategory
   );
 
@@ -32,10 +34,10 @@ export const DiscoverPage: React.FC = () => {
         <div className="relative w-full rounded-xl overflow-hidden bg-surface-container-lowest shadow-xl group">
           <div className="relative w-full h-[520px] lg:h-[580px] overflow-hidden">
             <SmartImage
-              src={HERO_FEATURED_VIDEO.thumbnail}
-              alt={HERO_FEATURED_VIDEO.title}
+              src={heroVideo.thumbnail}
+              alt={heroVideo.title}
               className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-              fallbackTitle={HERO_FEATURED_VIDEO.title}
+              fallbackTitle={heroVideo.title}
             />
             <div className="absolute inset-0 bg-gradient-to-t from-surface-container-lowest via-surface-container-lowest/60 to-transparent" />
             <div className="absolute inset-0 bg-gradient-to-r from-surface-container-lowest/90 via-surface-container-lowest/40 to-transparent" />
@@ -55,24 +57,24 @@ export const DiscoverPage: React.FC = () => {
                 <span className="material-symbols-outlined text-body-md text-primary">
                   schedule
                 </span>
-                <span>{HERO_FEATURED_VIDEO.duration}</span>
+                <span>{heroVideo.duration}</span>
               </div>
             </div>
 
             <div className="max-w-2xl flex flex-col gap-space-md">
               <button
                 type="button"
-                onClick={() => navigate('channel', { channelId: 'elena-rostova' })}
+                onClick={() => navigate('channel', { channelId: heroVideo.ownerId || 'elena-rostova' })}
                 className="flex items-center gap-space-sm w-fit hover:opacity-90 transition-opacity text-left"
               >
                 <SmartImage
-                  src={HERO_FEATURED_VIDEO.creatorAvatar}
-                  alt={HERO_FEATURED_VIDEO.creator}
+                  src={heroVideo.creatorAvatar}
+                  alt={heroVideo.creator}
                   className="w-8 h-8 rounded-full object-cover"
                   fallbackIcon="person"
                 />
                 <span className="font-label-lg text-label-lg text-on-surface">
-                  {HERO_FEATURED_VIDEO.creator}
+                  {heroVideo.creator}
                 </span>
                 <span
                   className="material-symbols-outlined text-primary text-body-md"
@@ -87,16 +89,16 @@ export const DiscoverPage: React.FC = () => {
               </button>
 
               <h1 className="font-display-lg text-display-lg text-on-surface tracking-tight">
-                {HERO_FEATURED_VIDEO.title}
+                {heroVideo.title}
               </h1>
               <p className="font-body-lg text-body-lg text-on-surface-variant line-clamp-2">
-                {HERO_FEATURED_VIDEO.description}
+                {heroVideo.description}
               </p>
 
               <div className="flex flex-wrap items-center gap-space-md pt-space-xs">
                 <button
                   type="button"
-                  onClick={() => navigate('watch', { videoId: HERO_FEATURED_VIDEO.id })}
+                  onClick={() => navigate('watch', { videoId: heroVideo.id })}
                   className="flex items-center gap-space-sm px-space-lg py-space-md rounded-lg bg-primary-container text-on-primary-container hover:bg-primary hover:text-on-primary font-label-lg text-label-lg transition-all shadow-md"
                 >
                   <span
@@ -109,7 +111,7 @@ export const DiscoverPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => toggleSaveVideo(HERO_FEATURED_VIDEO.id)}
+                  onClick={() => toggleSaveVideo(heroVideo.id)}
                   className={`flex items-center gap-space-sm px-space-lg py-space-md rounded-lg bg-surface-container-high/80 backdrop-blur-md hover:bg-surface-bright font-label-lg text-label-lg transition-all ${
                     isHeroSaved ? 'text-primary' : 'text-on-surface'
                   }`}

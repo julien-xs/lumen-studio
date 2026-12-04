@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { authApi, getAccessToken, setAccessToken, videoApi, playlistApi, studioApi } from '../services/api';
 import {
   ALL_CATALOG_VIDEOS,
   CREATORS,
@@ -26,9 +27,47 @@ import {
   StudioVisibility,
   UserProfile,
   VideoItem,
+  VideoCategory,
   WatchComment,
 } from '../types/lumen';
 
+const isDatabaseId = (value: string) => /^[a-f0-9]{24}$/i.test(value);
+
+function mapStudioVideo(item: any): StudioVideoItem {
+  const seconds = Math.max(0, Number(item.durationSeconds) || 0);
+  const duration = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+  return {
+    id: String(item._id),
+    videoId: String(item._id),
+    title: item.title || 'Untitled video',
+    thumbnail: item.thumbnailUrl || WATCH_DEFAULT_VIDEO.thumbnail,
+    duration,
+    publishedLabel: item.createdAt ? new Date(item.createdAt).toLocaleDateString() : 'Recently',
+    visibility: item.visibility || 'Draft',
+    views: (Number(item.views) || 0).toLocaleString(),
+    comments: '—'
+  };
+}
+
+function mapServerVideo(item: any): VideoItem {
+  const creator = item.owner && typeof item.owner === 'object' ? item.owner : {};
+  const seconds = Math.max(0, Number(item.durationSeconds) || 0);
+  const minutes = Math.floor(seconds / 60);
+  const duration = String(minutes).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+  const validCategories: VideoCategory[] = ['filmmaking', 'design', 'tech', 'music', 'science', 'gaming', 'essays'];
+  const category = validCategories.includes(item.category) ? item.category as VideoCategory : 'filmmaking';
+  return {
+    id: String(item._id), ownerId: String(creator._id || ''), playbackUrl: item.playbackUrl || '',
+    variants: Array.isArray(item.variants) ? item.variants : [],
+    title: item.title || 'Untitled video', creator: creator.displayName || 'Lumen Creator',
+    creatorHandle: creator.handle ? '@' + creator.handle : '', creatorAvatar: creator.avatar || DEFAULT_USER_PROFILE.avatar,
+    creatorVerified: false, thumbnail: item.thumbnailUrl || WATCH_DEFAULT_VIDEO.thumbnail,
+    duration, durationSeconds: seconds, views: (Number(item.views) || 0).toLocaleString() + ' views',
+    viewsNum: Number(item.views) || 0, publishedAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString() : 'Recently',
+    category, categoryLabel: category.charAt(0).toUpperCase() + category.slice(1), description: item.description || '',
+    likesCount: Number(item.likesCount) || 0, chapters: [], badge: item.visibility === 'Unlisted' ? 'Unlisted' : undefined
+  };
+}
 interface LumenContextValue {
   screen: ScreenId;
   activeVideoId: string;
@@ -87,6 +126,8 @@ interface LumenContextValue {
 
   // Creator Studio
   studioVideos: StudioVideoItem[];
+  refreshStudioVideos: () => Promise<void>;
+  refreshVideos: () => Promise<void>;
   studioTagline: string;
   setStudioTagline: (tagline: string) => void;
   uploadStudioVideo: (payload: { title: string; visibility: StudioVisibility; duration: string }) => void;
@@ -118,6 +159,7 @@ const VALID_SCREENS: ScreenId[] = [
   'signin',
   'signup',
   'forgot-password',
+  'reset-password',
 ];
 
 function parseHash(): { screen: ScreenId; param?: string } {
@@ -212,6 +254,62 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [WATCH_DEFAULT_VIDEO.id]: INITIAL_WATCH_COMMENTS,
   });
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const refreshVideos = useCallback(async () => {
+    const { items } = await videoApi.list();
+    setVideos((items || []).map(mapServerVideo));
+  }, []);
+
+  const refreshStudioVideos = useCallback(async () => {
+    if (!getAccessToken()) return;
+    const { items } = await studioApi.list();
+    setStudioVideos((items || []).map(mapStudioVideo));
+  }, []);
+
+
+  useEffect(() => {
+    let mounted = true;
+    if (getAccessToken()) {
+      authApi.me().then(({ user: profile }) => {
+        if (!mounted) return;
+        setUser((prev) => ({ ...prev, ...profile, signedIn: true }));
+        Promise.all([playlistApi.list(), studioApi.list()]).then(([playlistResult, studioResult]) => {
+          const items = playlistResult.items;
+          if (mounted) setStudioVideos((studioResult.items || []).map(mapStudioVideo));
+          if (!mounted) return;
+          setPlaylists((items || []).map((playlist: any) => ({
+            id: String(playlist._id),
+            title: playlist.title,
+            visibility: playlist.visibility,
+            filmCount: (playlist.videos || []).length,
+            totalDuration: '0m',
+            covers: [],
+            videoIds: (playlist.videos || []).map((video: any) => String(video._id || video))
+          })));
+        }).catch((error) => console.warn('Unable to load account library:', error));
+      }).catch(() => {
+        setAccessToken(null);
+        if (mounted) setUser((prev) => ({ ...prev, signedIn: false }));
+      });
+    }
+    refreshVideos().catch((error) => {
+      console.warn('Lumen API is not reachable; showing the local preview catalog.', error);
+    });
+    return () => { mounted = false; };
+  }, [refreshVideos]);
+  // Resolve direct links to videos that are not in the first feed page.
+  useEffect(() => {
+    if (!isDatabaseId(activeVideoId) || videos.some((item) => item.id === activeVideoId)) return;
+    let cancelled = false;
+    videoApi.get(activeVideoId).then(({ video }) => {
+      if (!cancelled && video) {
+        const mapped = mapServerVideo(video);
+        setVideos((prev) => prev.some((item) => item.id === mapped.id) ? prev : [mapped, ...prev]);
+      }
+    }).catch((error) => {
+      if (!cancelled) console.warn('Unable to load requested video:', error);
+    });
+    return () => { cancelled = true; };
+  }, [activeVideoId, videos]);
 
   // Sync dark class on <html>
   useEffect(() => {
@@ -331,6 +429,7 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const signOut = useCallback(() => {
+    setAccessToken(null);
     setUser((prev) => ({ ...prev, signedIn: false }));
     navigate('signin');
   }, [navigate]);
@@ -345,9 +444,15 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const toggleLikeVideo = useCallback((videoId: string) => {
-    setLikedIds((prev) =>
-      prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [videoId, ...prev]
-    );
+    if (isDatabaseId(videoId)) {
+      videoApi.like(videoId).then(({ liked, likesCount }) => {
+        setLikedIds((prev) => liked ? (prev.includes(videoId) ? prev : [videoId, ...prev]) : prev.filter((id) => id !== videoId));
+        setDislikedIds((prev) => prev.filter((id) => id !== videoId));
+        setVideos((prev) => prev.map((item) => item.id === videoId ? { ...item, likesCount } : item));
+      }).catch((error) => console.error('Unable to update video like:', error));
+      return;
+    }
+    setLikedIds((prev) => prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [videoId, ...prev]);
     setDislikedIds((prev) => prev.filter((id) => id !== videoId));
   }, []);
 
@@ -367,45 +472,65 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const createPlaylist = useCallback((title: string, visibility: 'Private' | 'Public') => {
+    if (getAccessToken()) {
+      playlistApi.create(title.trim(), visibility).then(({ playlist }) => {
+        setPlaylists((prev) => [{
+          id: String(playlist._id), title: playlist.title, visibility: playlist.visibility,
+          filmCount: playlist.videos?.length || 0, totalDuration: '0m', covers: [],
+          videoIds: (playlist.videos || []).map((video: any) => String(video._id || video))
+        }, ...prev]);
+      }).catch((error) => console.error('Unable to create playlist:', error));
+      return;
+    }
     const newPl: PlaylistItem = {
-      id: `pl-${Date.now()}`,
-      title: title.trim() || 'Untitled Collection',
-      visibility,
-      filmCount: 0,
-      totalDuration: '0m',
-      covers: [],
-      videoIds: [],
+      id: `pl-${Date.now()}`, title: title.trim() || 'Untitled Collection', visibility,
+      filmCount: 0, totalDuration: '0m', covers: [], videoIds: [],
     };
     setPlaylists((prev) => [newPl, ...prev]);
   }, []);
 
   const deletePlaylist = useCallback((id: string) => {
+    if (isDatabaseId(id)) {
+      playlistApi.remove(id).then(() => setPlaylists((prev) => prev.filter((pl) => pl.id !== id)))
+        .catch((error) => console.error('Unable to delete playlist:', error));
+      return;
+    }
     setPlaylists((prev) => prev.filter((pl) => pl.id !== id));
   }, []);
 
   const toggleVideoInPlaylist = useCallback((playlistId: string, videoId: string) => {
-    setPlaylists((prev) =>
-      prev.map((pl) => {
-        if (pl.id !== playlistId) return pl;
-        const exists = pl.videoIds.includes(videoId);
-        const nextIds = exists
-          ? pl.videoIds.filter((id) => id !== videoId)
-          : [...pl.videoIds, videoId];
-        return {
-          ...pl,
-          videoIds: nextIds,
-          filmCount: exists ? Math.max(0, pl.filmCount - 1) : pl.filmCount + 1,
-        };
-      })
-    );
-  }, []);
+    if (isDatabaseId(playlistId) && isDatabaseId(videoId)) {
+      const playlist = playlists.find((item) => item.id === playlistId);
+      if (!playlist) return;
+      const exists = playlist.videoIds.includes(videoId);
+      const action = exists ? playlistApi.removeVideo(playlistId, videoId) : playlistApi.addVideo(playlistId, videoId);
+      action.then(() => setPlaylists((prev) => prev.map((item) => {
+        if (item.id !== playlistId) return item;
+        const next = exists ? item.videoIds.filter((id) => id !== videoId) : [...item.videoIds, videoId];
+        return { ...item, videoIds: next, filmCount: next.length };
+      }))).catch((error) => console.error('Unable to update playlist:', error));
+      return;
+    }
+    setPlaylists((prev) => prev.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      const exists = pl.videoIds.includes(videoId);
+      const nextIds = exists ? pl.videoIds.filter((id) => id !== videoId) : [...pl.videoIds, videoId];
+      return { ...pl, videoIds: nextIds, filmCount: nextIds.length };
+    }));
+  }, [playlists]);
 
   const toggleFollowCreator = useCallback((creatorIdOrHandle: string) => {
-    setFollowedCreators((prev) =>
-      prev.includes(creatorIdOrHandle)
-        ? prev.filter((id) => id !== creatorIdOrHandle)
-        : [...prev, creatorIdOrHandle]
-    );
+    if (isDatabaseId(creatorIdOrHandle)) {
+      videoApi.subscribe(creatorIdOrHandle).then(({ subscribed }) => {
+        setFollowedCreators((prev) => subscribed
+          ? (prev.includes(creatorIdOrHandle) ? prev : [...prev, creatorIdOrHandle])
+          : prev.filter((id) => id !== creatorIdOrHandle));
+      }).catch((error) => console.error('Unable to update subscription:', error));
+      return;
+    }
+    setFollowedCreators((prev) => prev.includes(creatorIdOrHandle)
+      ? prev.filter((id) => id !== creatorIdOrHandle)
+      : [...prev, creatorIdOrHandle]);
   }, []);
 
   const isFollowingCreator = useCallback(
@@ -457,6 +582,21 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (videoId: string, text: string) => {
       const clean = text.trim();
       if (!clean) return;
+      if (isDatabaseId(videoId)) {
+        videoApi.addComment(videoId, clean).then(({ comment }) => {
+          const author = comment.author || {};
+          const newComment: WatchComment = {
+            id: String(comment._id),
+            author: author.displayName || 'Creator',
+            avatar: author.avatar || '',
+            time: 'Just now',
+            text: comment.text,
+            likes: 0
+          };
+          setWatchComments((prev) => ({ ...prev, [videoId]: [newComment, ...(prev[videoId] || [])] }));
+        }).catch((error) => console.error('Unable to post comment:', error));
+        return;
+      }
       const newComment: WatchComment = {
         id: `wc-${Date.now()}`,
         author: user.displayName || 'You',
@@ -475,16 +615,22 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const toggleCommentLike = useCallback((videoId: string, commentId: string) => {
+    if (isDatabaseId(commentId)) {
+      videoApi.likeComment(commentId).then(({ liked, likesCount }) => {
+        setWatchComments((prev) => ({
+          ...prev,
+          [videoId]: (prev[videoId] || []).map((item) =>
+            item.id === commentId ? { ...item, liked, likes: likesCount } : item
+          )
+        }));
+      }).catch((error) => console.error('Unable to update comment reaction:', error));
+      return;
+    }
     setWatchComments((prev) => {
       const list = prev[videoId] || [];
-      return {
-        ...prev,
-        [videoId]: list.map((c) =>
-          c.id === commentId
-            ? { ...c, liked: !c.liked, likes: c.liked ? c.likes - 1 : c.likes + 1 }
-            : c
-        ),
-      };
+      return { ...prev, [videoId]: list.map((item) => item.id === commentId
+        ? { ...item, liked: !item.liked, likes: item.liked ? item.likes - 1 : item.likes + 1 }
+        : item) };
     });
   }, []);
 
@@ -532,11 +678,25 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const updateStudioVideo = useCallback((id: string, patch: Partial<StudioVideoItem>) => {
-    setStudioVideos((prev) => prev.map((v) => (v.id === id ? { ...v, ...patch } : v)));
+    if (isDatabaseId(id)) {
+      studioApi.updateVideo(id, { title: patch.title, visibility: patch.visibility }).then(({ video }) => {
+        setStudioVideos((prev) => prev.map((item) => item.id === id ? mapStudioVideo(video) : item));
+        setVideos((prev) => prev.map((item) => item.id === id ? mapServerVideo(video) : item));
+      }).catch((error) => console.error('Unable to update video:', error));
+      return;
+    }
+    setStudioVideos((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item));
   }, []);
 
   const deleteStudioVideo = useCallback((id: string) => {
-    setStudioVideos((prev) => prev.filter((v) => v.id !== id));
+    if (isDatabaseId(id)) {
+      studioApi.deleteVideo(id).then(() => {
+        setStudioVideos((prev) => prev.filter((item) => item.id !== id));
+        setVideos((prev) => prev.filter((item) => item.id !== id));
+      }).catch((error) => console.error('Unable to delete video:', error));
+      return;
+    }
+    setStudioVideos((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const markAllNotificationsRead = useCallback(() => {
@@ -595,6 +755,8 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         toggleSaveReel,
         addReelComment,
         studioVideos,
+        refreshStudioVideos,
+        refreshVideos,
         studioTagline,
         setStudioTagline,
         uploadStudioVideo,

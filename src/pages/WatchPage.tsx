@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SmartImage } from '../components/SmartImage';
+import Hls from 'hls.js';
+import { videoApi } from '../services/api';
 import { useLumen } from '../context/LumenContext';
 import { LUMEN_ASSETS, WATCH_QUEUE_VIDEOS } from '../data/lumenData';
 
@@ -24,6 +26,8 @@ export const WatchPage: React.FC = () => {
   } = useLumen();
 
   const playerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const seekWrapperRef = useRef<HTMLDivElement>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -33,24 +37,113 @@ export const WatchPage: React.FC = () => {
   const [isMuted, setIsMuted] = useState(false);
   const [speed, setSpeed] = useState<'0.5x' | '1x' | '1.25x' | '1.5x' | '2x'>('1x');
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
-  const [quality, setQuality] = useState<'4K' | '1080p' | '720p'>('4K');
+  const [quality, setQuality] = useState<string>('Auto');
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
   const [commentText, setCommentText] = useState('');
+  const [serverComments, setServerComments] = useState<Record<string, any[]>>({});
   const [openReplies, setOpenReplies] = useState<Record<string, boolean>>({});
 
-  // Reset seek when active video changes
+
   useEffect(() => {
-    setSeekPct(currentVideo.id === 'nocturne-anamorphic' ? 28 : 0);
-    setIsPlaying(false);
+    if (!/^[a-f0-9]{24}$/i.test(currentVideo.id)) return;
+    let cancelled = false;
+    videoApi.comments(currentVideo.id).then(({ items }) => {
+      if (cancelled) return;
+      const mapped = (items || []).map((item: any) => ({
+        id: String(item._id),
+        author: item.author?.displayName || 'Lumen Creator',
+        avatar: item.author?.avatar || '',
+        time: item.createdAt ? new Date(item.createdAt).toLocaleString() : '',
+        text: item.text,
+        likes: Array.isArray(item.likes) ? item.likes.length : 0,
+        liked: false
+      }));
+      setServerComments((prev) => ({ ...prev, [currentVideo.id]: mapped }));
+    }).catch((error) => {
+      console.error('Unable to load comments:', error);
+    });
+    return () => { cancelled = true; };
   }, [currentVideo.id]);
+
+  // Load a real HLS stream for database-backed videos.
+  useEffect(() => {
+    const element = videoRef.current;
+    const source = currentVideo.playbackUrl;
+    setSeekPct(0);
+    setIsPlaying(false);
+    if (!element || !source) return;
+    let hls: Hls | null = null;
+    if (element.canPlayType('application/vnd.apple.mpegurl')) {
+      element.src = source;
+    } else if (Hls.isSupported()) {
+      hls = new Hls({ enableWorker: true, capLevelToPlayerSize: true });
+      hlsRef.current = hls;
+      hls.loadSource(source);
+      hls.attachMedia(element);
+    }
+    videoApi.view(currentVideo.id).catch((error) => console.warn('View count update failed:', error));
+    return () => {
+      hls?.destroy();
+      if (hlsRef.current === hls) hlsRef.current = null;
+      element.pause();
+      element.removeAttribute('src');
+      element.load();
+    };
+  }, [currentVideo.id, currentVideo.playbackUrl]);
+
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!element || !currentVideo.playbackUrl) return;
+    const onTime = () => {
+      if (Number.isFinite(element.duration) && element.duration > 0) {
+        setSeekPct((element.currentTime / element.duration) * 100);
+      }
+    };
+    const onPlay = () => setIsPlaying(true);
+    const onPause = () => setIsPlaying(false);
+    const onEnded = () => {
+      setIsPlaying(false);
+      setSeekPct(100);
+    };
+    element.addEventListener('timeupdate', onTime);
+    element.addEventListener('play', onPlay);
+    element.addEventListener('pause', onPause);
+    element.addEventListener('ended', onEnded);
+    return () => {
+      element.removeEventListener('timeupdate', onTime);
+      element.removeEventListener('play', onPlay);
+      element.removeEventListener('pause', onPause);
+      element.removeEventListener('ended', onEnded);
+    };
+  }, [currentVideo.id, currentVideo.playbackUrl]);
+
+  useEffect(() => {
+    const element = videoRef.current;
+    if (element) {
+      element.volume = volume / 100;
+      element.muted = isMuted;
+      const rate = Number(speed.replace('x', '')) || 1;
+      element.playbackRate = rate;
+    }
+  }, [volume, isMuted, speed, currentVideo.id]);
+
+  const handleTogglePlayback = () => {
+    const element = videoRef.current;
+    if (element && currentVideo.playbackUrl) {
+      if (element.paused) void element.play().catch((error) => console.warn('Playback could not start:', error));
+      else element.pause();
+      return;
+    }
+    setIsPlaying((playing) => !playing);
+  };
 
   // Simulated playback timer
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || currentVideo.playbackUrl) return;
     const multiplier = parseFloat(speed) || 1;
     const interval = setInterval(() => {
       setSeekPct((prev) => {
@@ -68,7 +161,7 @@ export const WatchPage: React.FC = () => {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [isPlaying, speed, currentVideo.durationSeconds, currentVideo.id, navigate, settings.playback.autoplayNext]);
+  }, [isPlaying, speed, currentVideo.durationSeconds, currentVideo.id, currentVideo.playbackUrl, navigate, settings.playback.autoplayNext]);
 
   const formatTimeFromPct = (pct: number) => {
     const totalSec = Math.round((pct / 100) * currentVideo.durationSeconds);
@@ -101,6 +194,8 @@ export const WatchPage: React.FC = () => {
     const rect = seekWrapperRef.current.getBoundingClientRect();
     const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
     setSeekPct(pct);
+    const element = videoRef.current;
+    if (element && currentVideo.playbackUrl && Number.isFinite(element.duration)) element.currentTime = (pct / 100) * element.duration;
   };
 
   const toggleFullscreen = () => {
@@ -114,20 +209,60 @@ export const WatchPage: React.FC = () => {
 
   const isLiked = likedIds.includes(currentVideo.id);
   const isDisliked = dislikedIds.includes(currentVideo.id);
-  const isSubscribed = isFollowingCreator(currentVideo.creatorHandle);
-  const comments = watchComments[currentVideo.id] || watchComments['nocturne-anamorphic'] || [];
+  const isSubscribed = isFollowingCreator(currentVideo.ownerId || currentVideo.creatorHandle);
+  const comments = /^[a-f0-9]{24}$/i.test(currentVideo.id)
+    ? (serverComments[currentVideo.id] || watchComments[currentVideo.id] || [])
+    : (watchComments[currentVideo.id] || watchComments['nocturne-anamorphic'] || []);
 
   const formattedLikes = (() => {
-    const base = currentVideo.likesCount + (isLiked ? 100 : 0);
+    const base = currentVideo.likesCount;
     if (base >= 1000) return `${(base / 1000).toFixed(1)}K`;
     return String(base);
   })();
 
-  const handlePostComment = (e: React.FormEvent) => {
+  const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
-    addWatchComment(currentVideo.id, commentText);
+    const text = commentText.trim();
+    if (!text) return;
+    if (/^[a-f0-9]{24}$/i.test(currentVideo.id)) {
+      try {
+        const { comment } = await videoApi.addComment(currentVideo.id, text);
+        const mapped = {
+          id: String(comment._id),
+          author: comment.author?.displayName || 'Lumen Creator',
+          avatar: comment.author?.avatar || '',
+          time: 'Just now',
+          text: comment.text,
+          likes: Array.isArray(comment.likes) ? comment.likes.length : 0,
+          liked: false
+        };
+        setServerComments((prev) => ({ ...prev, [currentVideo.id]: [mapped, ...(prev[currentVideo.id] || [])] }));
+        setCommentText('');
+      } catch (error) {
+        console.error('Unable to post comment:', error);
+      }
+      return;
+    }
+    addWatchComment(currentVideo.id, text);
     setCommentText('');
+  };
+
+  const handleToggleCommentLike = async (commentId: string) => {
+    if (/^[a-f0-9]{24}$/i.test(commentId)) {
+      try {
+        const { liked, likesCount } = await videoApi.likeComment(commentId);
+        setServerComments((prev) => ({
+          ...prev,
+          [currentVideo.id]: (prev[currentVideo.id] || []).map((item) =>
+            item.id === commentId ? { ...item, liked, likes: likesCount } : item
+          )
+        }));
+      } catch (error) {
+        console.error('Unable to update comment reaction:', error);
+      }
+      return;
+    }
+    toggleCommentLike(currentVideo.id, commentId);
   };
 
   const shareUrl = `https://lumen.cinema/watch/${currentVideo.id}`;
@@ -141,14 +276,22 @@ export const WatchPage: React.FC = () => {
             ref={playerRef}
             className="relative w-full aspect-video bg-surface-container-lowest rounded-xl overflow-hidden shadow-xl group select-none"
           >
-            <SmartImage
-              src={currentVideo.thumbnail}
-              alt={currentVideo.title}
-              className={`w-full h-full object-cover transition-transform duration-700 ${
-                isPlaying ? 'scale-[1.015]' : 'scale-100'
-              }`}
-              fallbackTitle={currentVideo.title}
-            />
+            {currentVideo.playbackUrl ? (
+              <video
+                ref={videoRef}
+                poster={currentVideo.thumbnail}
+                className="absolute inset-0 w-full h-full object-contain bg-black"
+                playsInline
+                preload="metadata"
+              />
+            ) : (
+              <SmartImage
+                src={currentVideo.thumbnail}
+                alt={currentVideo.title}
+                className={`w-full h-full object-cover transition-transform duration-700 ${isPlaying ? 'scale-[1.015]' : 'scale-100'}`}
+                fallbackTitle={currentVideo.title}
+              />
+            )}
 
             {/* Top Gradient & Editorial Badge */}
             <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-surface-container-lowest/80 to-transparent pointer-events-none flex items-start justify-between p-space-md sm:p-space-lg">
@@ -169,7 +312,7 @@ export const WatchPage: React.FC = () => {
             <button
               type="button"
               aria-label="Play or pause video"
-              onClick={() => setIsPlaying((p) => !p)}
+              onClick={handleTogglePlayback}
               className={`absolute inset-0 m-auto w-20 h-20 rounded-full bg-primary-container/90 text-on-primary-container flex items-center justify-center shadow-xl hover:scale-105 transition-all cursor-pointer ${
                 isPlaying ? 'opacity-0 group-hover:opacity-100' : 'opacity-90 group-hover:opacity-100'
               }`}
@@ -229,7 +372,7 @@ export const WatchPage: React.FC = () => {
                   <button
                     type="button"
                     aria-label="Play or pause"
-                    onClick={() => setIsPlaying((p) => !p)}
+                    onClick={handleTogglePlayback}
                     className="p-space-xs rounded-lg text-on-surface hover:bg-surface-container-high transition-colors"
                   >
                     <span
@@ -323,24 +466,27 @@ export const WatchPage: React.FC = () => {
                     </button>
                     {qualityMenuOpen && (
                       <div className="absolute bottom-full right-0 mb-space-sm bg-surface-container-high rounded-xl shadow-xl p-space-xs flex flex-col min-w-[120px] z-30">
-                        {(
-                          [
-                            { id: '4K', label: '4K Ultra HD' },
-                            { id: '1080p', label: '1080p HD' },
-                            { id: '720p', label: '720p' },
-                          ] as const
+                        {(currentVideo.playbackUrl
+                          ? [{ id: 'Auto', label: 'Auto' }, ...(currentVideo.variants || []).map((variant) => ({ id: variant.label, label: variant.label }))]
+                          : [{ id: '4K', label: '4K Ultra HD' }, { id: '1080p', label: '1080p HD' }, { id: '720p', label: '720p' }]
                         ).map((q) => (
                           <button
                             key={q.id}
                             type="button"
                             onClick={() => {
+                              if (hlsRef.current) {
+                                if (q.id === 'Auto') hlsRef.current.currentLevel = -1;
+                                else {
+                                  const height = Number(q.id.replace(/[^0-9]/g, ''));
+                                  const level = hlsRef.current.levels.findIndex((item) => item.height === height);
+                                  if (level >= 0) hlsRef.current.currentLevel = level;
+                                }
+                              }
                               setQuality(q.id);
                               setQualityMenuOpen(false);
                             }}
                             className={`px-space-md py-space-xs rounded-lg text-left font-label-md text-label-md ${
-                              quality === q.id
-                                ? 'text-primary bg-primary-container/20'
-                                : 'text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface'
+                              quality === q.id ? 'text-primary bg-primary-container/20' : 'text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface'
                             }`}
                           >
                             {q.label}
@@ -473,7 +619,7 @@ export const WatchPage: React.FC = () => {
           <div className="bg-surface-container rounded-xl p-space-lg flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
             <button
               type="button"
-              onClick={() => navigate('channel', { channelId: 'kaelen-vance' })}
+              onClick={() => navigate('channel', { channelId: currentVideo.ownerId || 'kaelen-vance' })}
               className="flex items-center gap-space-md min-w-0 text-left group"
             >
               <SmartImage
@@ -503,7 +649,7 @@ export const WatchPage: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => toggleFollowCreator(currentVideo.creatorHandle)}
+              onClick={() => toggleFollowCreator(currentVideo.ownerId || currentVideo.creatorHandle)}
               className={`px-space-lg py-space-sm rounded-lg font-label-lg text-label-lg transition-colors shrink-0 ${
                 isSubscribed
                   ? 'bg-surface-container-high text-on-surface'
@@ -554,7 +700,7 @@ export const WatchPage: React.FC = () => {
               <h2 className="font-headline-md text-headline-md text-on-surface">
                 Comments{' '}
                 <span className="text-on-surface-variant font-body-lg text-body-lg ml-space-xs tabular-nums">
-                  {41 + comments.length}
+                  {/^[a-f0-9]{24}$/i.test(currentVideo.id) ? comments.length : 41 + comments.length}
                 </span>
               </h2>
             </div>
@@ -615,7 +761,7 @@ export const WatchPage: React.FC = () => {
                     <div className="flex items-center gap-space-md pt-space-xs">
                       <button
                         type="button"
-                        onClick={() => toggleCommentLike(currentVideo.id, c.id)}
+                        onClick={() => handleToggleCommentLike(c.id)}
                         className={`flex items-center gap-space-xs font-label-md text-label-md transition-colors ${
                           c.liked
                             ? 'text-primary'

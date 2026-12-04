@@ -10,7 +10,8 @@ export type ScreenId =
   | 'settings'
   | 'signin'
   | 'signup'
-  | 'forgot-password';
+  | 'forgot-password'
+  | 'reset-password';
 
 export type VideoCategory =
   | 'filmmaking'
@@ -29,6 +30,9 @@ export interface VideoChapter {
 
 export interface VideoItem {
   id: string;
+  ownerId?: string;
+  playbackUrl?: string;
+  variants?: { label: string; url: string; width: number; height: number }[];
   title: string;
   creator: string;
   creatorHandle: string;
