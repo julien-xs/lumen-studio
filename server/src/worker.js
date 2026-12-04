@@ -11,7 +11,7 @@ import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Video } from './models.js';
 import { redisConnection } from './queue.js';
-import { downloadObject, uploadFile, publicObjectUrl, deleteObject } from './storage.js';
+import { downloadObject, uploadFile, publicObjectUrl, deleteSourceObject } from './storage.js';
 
 const execFileAsync = promisify(execFile);
 const redis = new IORedis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
@@ -109,7 +109,7 @@ async function transcode(job) {
     video.processingProgress = 100;
     video.processingError = '';
     await video.save();
-    if (process.env.DELETE_ORIGINAL_AFTER_PROCESSING === 'true') await deleteObject(video.originalKey).catch(() => undefined);
+    if (process.env.DELETE_ORIGINAL_AFTER_PROCESSING === 'true') await deleteSourceObject(video.originalKey).catch(() => undefined);
     await publish('ready', 100, { playbackUrl: video.playbackUrl });
     return { videoId: video._id.toString(), status: 'ready' };
   } catch (error) {
