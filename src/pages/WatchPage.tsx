@@ -700,7 +700,7 @@ export const WatchPage: React.FC = () => {
               <h2 className="font-headline-md text-headline-md text-on-surface">
                 Comments{' '}
                 <span className="text-on-surface-variant font-body-lg text-body-lg ml-space-xs tabular-nums">
-                  {41 + comments.length}
+                  {/^[a-f0-9]{24}$/i.test(currentVideo.id) ? comments.length : 41 + comments.length}
                 </span>
               </h2>
             </div>
