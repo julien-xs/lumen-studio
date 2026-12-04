@@ -71,7 +71,7 @@ export const UploadModal: React.FC = () => {
               {selectedFile?.name || 'Select 4K/1080p master file'}
             </span>
             <span className="font-body-sm text-body-sm text-on-surface-variant">
-              MP4, MOV, or WebM up to 12GB
+              MP4, MOV, or WebM up to 5GB
             </span>
             <input
               type="file"
