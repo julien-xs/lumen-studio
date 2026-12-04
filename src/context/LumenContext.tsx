@@ -241,7 +241,20 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let mounted = true;
     if (getAccessToken()) {
       authApi.me().then(({ user: profile }) => {
-        if (mounted) setUser((prev) => ({ ...prev, ...profile, signedIn: true }));
+        if (!mounted) return;
+        setUser((prev) => ({ ...prev, ...profile, signedIn: true }));
+        playlistApi.list().then(({ items }) => {
+          if (!mounted) return;
+          setPlaylists((items || []).map((playlist: any) => ({
+            id: String(playlist._id),
+            title: playlist.title,
+            visibility: playlist.visibility,
+            filmCount: (playlist.videos || []).length,
+            totalDuration: '0m',
+            covers: [],
+            videoIds: (playlist.videos || []).map((video: any) => String(video._id || video))
+          })));
+        }).catch((error) => console.warn('Unable to load playlists:', error));
       }).catch(() => {
         setAccessToken(null);
         if (mounted) setUser((prev) => ({ ...prev, signedIn: false }));
