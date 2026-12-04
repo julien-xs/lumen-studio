@@ -140,6 +140,7 @@ const VALID_SCREENS: ScreenId[] = [
   'signin',
   'signup',
   'forgot-password',
+  'reset-password',
 ];
 
 function parseHash(): { screen: ScreenId; param?: string } {
