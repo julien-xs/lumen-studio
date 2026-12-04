@@ -29,6 +29,8 @@ export interface VideoChapter {
 
 export interface VideoItem {
   id: string;
+  ownerId?: string;
+  playbackUrl?: string;
   title: string;
   creator: string;
   creatorHandle: string;
