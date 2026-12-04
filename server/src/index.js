@@ -12,7 +12,7 @@ import { Server } from 'socket.io';
 import IORedis from 'ioredis';
 import { User, Video, Comment, Playlist, Notification } from './models.js';
 import { authRequired, optionalAuth, asyncRoute, HttpError, createToken, publicUser, hashToken, randomToken, requireOwner } from './utils.js';
-import { createVideoUploadUrl, objectExists, deleteObject } from './storage.js';
+import { createVideoUploadUrl, objectExists, deleteSourceObject, deletePublicPrefix } from './storage.js';
 import { getVideoQueue } from './queue.js';
 
 const app = express();
@@ -176,7 +176,10 @@ app.patch('/api/videos/:videoId', authRequired, asyncRoute(async (req, res) => {
 }));
 app.delete('/api/videos/:videoId', authRequired, asyncRoute(async (req, res) => {
   const video = await Video.findById(req.params.videoId); requireOwner(video, req.userId);
-  await deleteObject(video.originalKey).catch(() => undefined);
+  await Promise.all([
+    deleteSourceObject(video.originalKey).catch(() => undefined),
+    deletePublicPrefix(video.owner.toString() + '/' + video._id.toString() + '/').catch(() => undefined)
+  ]);
   await Comment.deleteMany({ video: video._id }); await Playlist.updateMany({ videos: video._id }, { $pull: { videos: video._id } });
   await Video.deleteOne({ _id: video._id }); res.json({ deleted: true });
 }));
