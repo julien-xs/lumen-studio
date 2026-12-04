@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { authApi, getAccessToken, setAccessToken, videoApi, playlistApi } from '../services/api';
+import { authApi, getAccessToken, setAccessToken, videoApi, playlistApi, studioApi } from '../services/api';
 import {
   ALL_CATALOG_VIDEOS,
   CREATORS,
@@ -32,6 +32,22 @@ import {
 } from '../types/lumen';
 
 const isDatabaseId = (value: string) => /^[a-f0-9]{24}$/i.test(value);
+
+function mapStudioVideo(item: any): StudioVideoItem {
+  const seconds = Math.max(0, Number(item.durationSeconds) || 0);
+  const duration = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+  return {
+    id: String(item._id),
+    videoId: String(item._id),
+    title: item.title || 'Untitled video',
+    thumbnail: item.thumbnailUrl || WATCH_DEFAULT_VIDEO.thumbnail,
+    duration,
+    publishedLabel: item.createdAt ? new Date(item.createdAt).toLocaleDateString() : 'Recently',
+    visibility: item.visibility || 'Draft',
+    views: (Number(item.views) || 0).toLocaleString(),
+    comments: '—'
+  };
+}
 
 function mapServerVideo(item: any): VideoItem {
   const creator = item.owner && typeof item.owner === 'object' ? item.owner : {};
@@ -110,6 +126,8 @@ interface LumenContextValue {
 
   // Creator Studio
   studioVideos: StudioVideoItem[];
+  refreshStudioVideos: () => Promise<void>;
+  refreshVideos: () => Promise<void>;
   studioTagline: string;
   setStudioTagline: (tagline: string) => void;
   uploadStudioVideo: (payload: { title: string; visibility: StudioVisibility; duration: string }) => void;
@@ -236,6 +254,17 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [WATCH_DEFAULT_VIDEO.id]: INITIAL_WATCH_COMMENTS,
   });
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const refreshVideos = useCallback(async () => {
+    const { items } = await videoApi.list();
+    setVideos((items || []).map(mapServerVideo));
+  }, []);
+
+  const refreshStudioVideos = useCallback(async () => {
+    if (!getAccessToken()) return;
+    const { items } = await studioApi.list();
+    setStudioVideos((items || []).map(mapStudioVideo));
+  }, []);
+
 
   useEffect(() => {
     let mounted = true;
@@ -243,7 +272,9 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       authApi.me().then(({ user: profile }) => {
         if (!mounted) return;
         setUser((prev) => ({ ...prev, ...profile, signedIn: true }));
-        playlistApi.list().then(({ items }) => {
+        Promise.all([playlistApi.list(), studioApi.list()]).then(([playlistResult, studioResult]) => {
+          const items = playlistResult.items;
+          if (mounted) setStudioVideos((studioResult.items || []).map(mapStudioVideo));
           if (!mounted) return;
           setPlaylists((items || []).map((playlist: any) => ({
             id: String(playlist._id),
@@ -254,19 +285,17 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             covers: [],
             videoIds: (playlist.videos || []).map((video: any) => String(video._id || video))
           })));
-        }).catch((error) => console.warn('Unable to load playlists:', error));
+        }).catch((error) => console.warn('Unable to load account library:', error));
       }).catch(() => {
         setAccessToken(null);
         if (mounted) setUser((prev) => ({ ...prev, signedIn: false }));
       });
     }
-    videoApi.list().then(({ items }) => {
-      if (mounted) setVideos(items.map(mapServerVideo));
-    }).catch((error) => {
+    refreshVideos().catch((error) => {
       console.warn('Lumen API is not reachable; showing the local preview catalog.', error);
     });
     return () => { mounted = false; };
-  }, []);
+  }, [refreshVideos]);
   // Resolve direct links to videos that are not in the first feed page.
   useEffect(() => {
     if (!isDatabaseId(activeVideoId) || videos.some((item) => item.id === activeVideoId)) return;
@@ -649,11 +678,25 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const updateStudioVideo = useCallback((id: string, patch: Partial<StudioVideoItem>) => {
-    setStudioVideos((prev) => prev.map((v) => (v.id === id ? { ...v, ...patch } : v)));
+    if (isDatabaseId(id)) {
+      studioApi.updateVideo(id, { title: patch.title, visibility: patch.visibility }).then(({ video }) => {
+        setStudioVideos((prev) => prev.map((item) => item.id === id ? mapStudioVideo(video) : item));
+        setVideos((prev) => prev.map((item) => item.id === id ? mapServerVideo(video) : item));
+      }).catch((error) => console.error('Unable to update video:', error));
+      return;
+    }
+    setStudioVideos((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item));
   }, []);
 
   const deleteStudioVideo = useCallback((id: string) => {
-    setStudioVideos((prev) => prev.filter((v) => v.id !== id));
+    if (isDatabaseId(id)) {
+      studioApi.deleteVideo(id).then(() => {
+        setStudioVideos((prev) => prev.filter((item) => item.id !== id));
+        setVideos((prev) => prev.filter((item) => item.id !== id));
+      }).catch((error) => console.error('Unable to delete video:', error));
+      return;
+    }
+    setStudioVideos((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const markAllNotificationsRead = useCallback(() => {
@@ -712,6 +755,8 @@ export const LumenProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         toggleSaveReel,
         addReelComment,
         studioVideos,
+        refreshStudioVideos,
+        refreshVideos,
         studioTagline,
         setStudioTagline,
         uploadStudioVideo,
