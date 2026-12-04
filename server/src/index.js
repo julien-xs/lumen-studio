@@ -128,7 +128,7 @@ app.post('/api/uploads', authRequired, asyncRoute(async (req, res) => {
   const { title, description = '', visibility = 'Public', contentType, fileName, fileSize, category = 'filmmaking' } = req.body || {};
   if (!title?.trim()) throw new HttpError(400, 'A video title is required.');
   if (!allowedTypes.has(contentType)) throw new HttpError(415, 'Supported video formats are MP4, MOV and WebM.');
-  if (!Number.isFinite(Number(fileSize)) || Number(fileSize) <= 0 || Number(fileSize) > 12 * 1024 * 1024 * 1024) throw new HttpError(413, 'Video must be smaller than 12 GB.');
+  if (!Number.isFinite(Number(fileSize)) || Number(fileSize) <= 0 || Number(fileSize) > 5 * 1024 * 1024 * 1024) throw new HttpError(413, 'Video must be 5 GB or smaller.');
   if (!['Public', 'Unlisted', 'Private', 'Draft'].includes(visibility)) throw new HttpError(400, 'Invalid visibility setting.');
   const ext = String(fileName || 'video.mp4').split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
   const id = new mongoose.Types.ObjectId();
