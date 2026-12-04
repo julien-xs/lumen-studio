@@ -34,7 +34,7 @@ const AuthShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 /* 1. SIGN IN PAGE                                                            */
 /* -------------------------------------------------------------------------- */
 export const SignInPage: React.FC = () => {
-  const { navigate, signIn } = useLumen();
+  const { navigate, signIn, updateUser } = useLumen();
 
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [fullName, setFullName] = useState('');
